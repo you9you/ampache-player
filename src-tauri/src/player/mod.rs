@@ -50,7 +50,6 @@ struct CurrentTrack {
 }
 
 /// engine 共享可变状态。
-#[derive(Default)]
 struct EngineState {
     current: Option<CurrentTrack>,
     playing: bool,
@@ -59,6 +58,20 @@ struct EngineState {
     /// 当前曲目停止标志（下载/解码共享，切歌/停止时级联中止）
     stop: Option<Arc<AtomicBool>>,
     report_tx: Option<Sender<String>>,
+}
+
+impl Default for EngineState {
+    fn default() -> Self {
+        Self {
+            current: None,
+            playing: false,
+            // 默认满音量：derive(Default) 的 f32=0.0 会让首次播放音量条归零且无声
+            volume: 1.0,
+            muted: false,
+            stop: None,
+            report_tx: None,
+        }
+    }
 }
 
 /// 播放引擎：tauri managed state；Clone 廉价（字段全 Arc）。
@@ -623,4 +636,20 @@ pub fn player_mute(engine: State<'_, PlayerEngine>, on: bool) -> StateSnapshot {
 #[tauri::command]
 pub fn player_state(engine: State<'_, PlayerEngine>) -> StateSnapshot {
     engine.snapshot()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_state_defaults_to_full_volume() {
+        // 回归保护：volume 默认必须 1.0（满音量）。
+        // 曾因 derive(Default) 的 f32=0.0 导致首次播放音量条归零且无声。
+        let st = EngineState::default();
+        assert_eq!(st.volume, 1.0);
+        assert!(!st.muted);
+        assert!(!st.playing);
+        assert!(st.current.is_none());
+    }
 }
