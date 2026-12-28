@@ -144,3 +144,56 @@
   transform-origin: bottom;
   animation: eq-bar 0.9s ease-in-out infinite;
 }
+
+/* 自定义 range 滑杆：WebKit 渐变填充（--fill 百分比）+ Firefox progress，
+   thumb 居中于轨道端点完整覆盖末端，避免满格时轨道露色（原生
+   accent-color 会把整条轨道染成主题色、thumb 盖不住末端）。 */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--color-primary) 0%,
+    var(--color-primary) var(--fill, 0%),
+    var(--color-input) var(--fill, 0%),
+    var(--color-input) 100%
+  );
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  margin-top: -5px;
+  height: 16px;
+  width: 16px;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border);
+  background: oklch(1 0 0);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+}
+input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-input);
+}
+input[type="range"]::-moz-range-progress {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-primary);
+}
+input[type="range"]::-moz-range-thumb {
+  height: 16px;
+  width: 16px;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border);
+  background: oklch(1 0 0);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+}
+input[type="range"]:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
