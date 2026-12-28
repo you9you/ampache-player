@@ -401,7 +401,9 @@ impl PlayerEngine {
 
     /// 关闭淡出：应用退出前把当前实际音量线性降到 0（`FADE_OUT`），
     /// 使直接关闭窗口时声音平滑淡出而非硬切。阻塞调用，须在后台线程执行。
+    /// 暂停/恢复淡出进行中关窗时先中止过时渐变线程，避免两线程并行写音量。
     pub fn fade_out_close(&self) {
+        self.fade_gen.fetch_add(1, Ordering::SeqCst);
         let from = match self.player.lock().as_ref() {
             Some(p) => p.volume(),
             None => return,

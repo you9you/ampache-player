@@ -167,7 +167,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setSettings(s)
         settingsRef.current = s
         if (typeof s.volume === "number") {
-          void api.playerSetVolume(Math.min(1, Math.max(0, s.volume)))
+          // 收回快照写进 state：监控线程只在播放时发状态事件，
+          // 若丢弃返回值，启动后音量条会兜底显示 100% 直到首次播放
+          setState(await api.playerSetVolume(Math.min(1, Math.max(0, s.volume))))
         }
         if (s.language === "en" || s.language === "zh-CN") {
           setLang(s.language)
