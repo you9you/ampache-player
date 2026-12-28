@@ -29,6 +29,15 @@ use error::{PlayerError, Result};
 /// 状态事件推送频率。
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
 
+/// 淡入时长：新曲目加载后音量从 0 线性升到目标。
+const FADE_IN: Duration = Duration::from_millis(600);
+/// 自然播完的淡出窗口：时长已知时，最后 N 秒把音量线性降到 0。
+const FADE_OUT_END: Duration = Duration::from_millis(1500);
+/// 切歌淡出时长：停旧曲前把音量线性降到 0，避免 `clear()` 硬切爆音。
+const FADE_OUT_SWITCH: Duration = Duration::from_millis(250);
+/// 音量渐变步进（淡入/切歌淡出线程共用）。
+const FADE_STEP: Duration = Duration::from_millis(30);
+
 /// 当前加载曲目。
 struct CurrentTrack {
     id: String,
@@ -128,6 +137,18 @@ impl PlayerEngine {
         fallback_duration: Option<Duration>,
         skip: Option<Duration>,
     ) -> Result<StateSnapshot> {
+        // 0. 切歌淡出：仅当换曲时淡出（seek 是同曲重载，不淡保持干脆）；
+        //    250ms 阻塞发生在 spawn_blocking 上下文
+        let same_track = {
+            let st = self.state.lock();
+            st.current
+                .as_ref()
+                .is_some_and(|cur| cur.id == id && cur.url == url)
+        };
+        if !same_track {
+            self.fade_out_switch();
+        }
+
         self.ensure_player()?;
 
         // 1. generation++：旧监控线程下一 tick 自行退出
@@ -186,17 +207,13 @@ impl PlayerEngine {
             skip_samples.unwrap_or(0),
         );
 
-        // 6. 入队播放（先读音量再锁 player，避免嵌套持锁）
+        // 6. 入队播放：音量从 0 起步，由淡入线程升到目标（目标实时读 state）
         let base_offset = skip.unwrap_or(Duration::ZERO);
-        let volume = {
-            let st = self.state.lock();
-            if st.muted { 0.0 } else { st.volume }
-        };
         {
             let player = self.player.lock();
             let p = player.as_ref().expect("ensure_player 已创建");
             p.append(decoder::PcmSource::new(pcm_rx, meta.clone()));
-            p.set_volume(volume);
+            p.set_volume(0.0);
             p.play();
         }
 
@@ -224,6 +241,14 @@ impl PlayerEngine {
             Arc::clone(&self.state),
             report_rx,
             id.to_string(),
+        );
+
+        // 9. 淡入线程：音量 600ms 从 0 升到目标（generation 变化即退出）
+        spawn_fade_in(
+            Arc::clone(&self.player),
+            Arc::clone(&self.state),
+            Arc::clone(&self.generation),
+            track_gen,
         );
 
         Ok(self.snapshot())
@@ -304,6 +329,34 @@ impl PlayerEngine {
             p.set_volume(v);
         }
     }
+
+    /// 切歌淡出：停旧曲前把其**实际**音量线性降到 0。以 `Player::volume()`
+    /// （当前生效值）为起点，即使淡入进行中也从当前值平滑续降，避免
+    /// `clear()` 硬切爆音。仅旧曲在播放时有意义；已为 0（静音）直接跳过。
+    fn fade_out_switch(&self) {
+        if !self.state.lock().playing {
+            return;
+        }
+        let from = match self.player.lock().as_ref() {
+            Some(p) => p.volume(),
+            None => return,
+        };
+        if from <= f32::EPSILON {
+            return;
+        }
+        // u128 → u32：分子分母均为编译期常量（250/30），不会截断
+        #[allow(clippy::cast_possible_truncation)]
+        let steps = (FADE_OUT_SWITCH.as_millis() / FADE_STEP.as_millis()).max(1) as u32;
+        for i in 1..=steps {
+            thread::sleep(FADE_STEP);
+            // u32 → f32：步数为编译期常量量级（≤ 8），无精度损失
+            #[allow(clippy::cast_precision_loss)]
+            let v = from * (1.0 - i as f32 / steps as f32);
+            if let Some(p) = self.player.lock().as_ref() {
+                p.set_volume(v);
+            }
+        }
+    }
 }
 
 /// 监控线程：周期推送 `player://state`；队列空且曾播放 → `player://ended`；
@@ -336,13 +389,25 @@ fn spawn_monitor(
                 let st = state.lock();
                 let p = player.lock();
                 match (st.current.as_ref(), p.as_ref()) {
-                    (Some(cur), Some(p)) => (
-                        st.playing,
-                        (cur.base_offset + p.get_pos()).as_secs_f64(),
-                        cur.meta.duration.map(|d| d.as_secs_f64()),
-                        st.volume,
-                        p.empty(),
-                    ),
+                    (Some(cur), Some(p)) => {
+                        let playing = st.playing;
+                        let position = (cur.base_offset + p.get_pos()).as_secs_f64();
+                        let duration = cur.meta.duration.map(|d| d.as_secs_f64());
+                        // 自然播完淡出：时长已知且进入淡出窗口时，按剩余时间
+                        // 把音量线性降到 0（目标实时读，静音/调音量即时生效）
+                        if let (true, Some(dur)) = (playing, duration) {
+                            let remaining = dur - position;
+                            let window = FADE_OUT_END.as_secs_f64();
+                            if remaining > 0.0 && remaining <= window {
+                                let target = if st.muted { 0.0 } else { st.volume };
+                                // f64 → f32：0..1 比例值，精度损失无影响
+                                #[allow(clippy::cast_possible_truncation)]
+                                let v = target * (remaining / window) as f32;
+                                p.set_volume(v.clamp(0.0, 1.0));
+                            }
+                        }
+                        (playing, position, duration, st.volume, p.empty())
+                    }
                     _ => (false, 0.0, None, 0.0, true),
                 }
             };
@@ -369,6 +434,38 @@ fn spawn_monitor(
             }
 
             thread::sleep(MONITOR_INTERVAL);
+        }
+    });
+}
+
+/// 淡入线程：新曲目加载后把音量从 0 线性升到目标（`FADE_IN` 内完成）。
+/// 每步实时读目标音量（muted 则为 0），淡入途中用户调音量/静音即时生效；
+/// `generation` 变化（曲目被替换/停止）即退出。
+fn spawn_fade_in(
+    player: Arc<Mutex<Option<Player>>>,
+    state: Arc<Mutex<EngineState>>,
+    generation: Arc<AtomicU64>,
+    track_gen: u64,
+) {
+    thread::spawn(move || {
+        // u128 → u32：分子分母均为编译期常量（600/30），不会截断
+        #[allow(clippy::cast_possible_truncation)]
+        let steps = (FADE_IN.as_millis() / FADE_STEP.as_millis()).max(1) as u32;
+        for i in 1..=steps {
+            if generation.load(Ordering::Relaxed) != track_gen {
+                return;
+            }
+            let target = {
+                let st = state.lock();
+                if st.muted { 0.0 } else { st.volume }
+            };
+            // u32 → f32：步数为编译期常量量级（≤ 20），无精度损失
+            #[allow(clippy::cast_precision_loss)]
+            let v = target * (i as f32 / steps as f32);
+            if let Some(p) = player.lock().as_ref() {
+                p.set_volume(v);
+            }
+            thread::sleep(FADE_STEP);
         }
     });
 }

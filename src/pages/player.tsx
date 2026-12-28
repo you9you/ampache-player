@@ -1,7 +1,8 @@
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import {
   Pause,
   Play,
+  Search,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -12,6 +13,7 @@ import defaultCover from "@/assets/cover.webp"
 import { Button } from "@/components/ui/button"
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -35,6 +37,22 @@ export default function Player() {
   const app = useAppState()
   const { songs, current, state, error, booted, connecting, settings } = app
   const [dragPos, setDragPos] = useState<number | null>(null)
+  const [query, setQuery] = useState("")
+
+  // 搜索过滤：标题/文件名/艺术家/专辑不区分大小写子串匹配；
+  // 保留原索引使轨道号在过滤时不跳动（hooks 须先于下方 booted 早返回）
+  const filtered = useMemo(() => {
+    const indexed = songs.map((song, index) => ({ song, index }))
+    const q = query.trim().toLowerCase()
+    if (!q) return indexed
+    return indexed.filter(({ song }) =>
+      `${song.title} ${song.name} ${song.artist?.name ?? ""} ${
+        song.album?.name ?? ""
+      } ${song.albumartist?.name ?? ""}`
+        .toLowerCase()
+        .includes(q)
+    )
+  }, [songs, query])
 
   if (!booted) {
     return (
@@ -184,8 +202,25 @@ export default function Player() {
           <CardHeader>
             <CardTitle>{t("nav.player")}</CardTitle>
             <CardDescription>
-              {t("player.songCount", { size: songs.length })}
+              {query.trim()
+                ? t("player.searchCount", {
+                    size: filtered.length,
+                    total: songs.length,
+                  })
+                : t("player.songCount", { size: songs.length })}
             </CardDescription>
+            <CardAction>
+              <div className="relative">
+                <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t("player.search")}
+                  aria-label={t("player.search")}
+                  className="h-8 w-40 rounded-lg border border-input bg-background pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-56"
+                />
+              </div>
+            </CardAction>
           </CardHeader>
           <CardContent>
             {songs.length === 0 ? (
@@ -194,9 +229,13 @@ export default function Player() {
                   ? t("player.noAvailableMusic")
                   : t("player.noServer")}
               </div>
+            ) : filtered.length === 0 ? (
+              <div className="py-8 text-center text-muted-foreground">
+                {t("player.noResults")}
+              </div>
             ) : (
               <ul className="max-h-[60vh] divide-y overflow-y-auto">
-                {songs.map((song, i) => (
+                {filtered.map(({ song, index }) => (
                   <li key={song.id}>
                     <button
                       type="button"
@@ -207,7 +246,7 @@ export default function Player() {
                       )}
                     >
                       <span className="w-6 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                        {song.track ?? i + 1}
+                        {song.track ?? index + 1}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate">
