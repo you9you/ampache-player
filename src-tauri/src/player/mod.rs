@@ -31,8 +31,10 @@ const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
 
 /// 淡入时长：播放/恢复时把音量从当前值线性升到目标。
 const FADE_IN: Duration = Duration::from_millis(600);
-/// 淡出时长：暂停/切歌时把音量从当前值线性降到 0。
-const FADE_OUT: Duration = Duration::from_millis(250);
+/// 淡出时长：暂停/关闭应用时把音量从当前值线性降到 0。
+const FADE_OUT: Duration = Duration::from_millis(600);
+/// 切歌淡出时长：停旧曲前把音量线性降到 0，避免 `clear()` 硬切爆音。
+const FADE_OUT_SWITCH: Duration = Duration::from_millis(250);
 /// 音量渐变步进（各渐变线程共用）。
 const FADE_STEP: Duration = Duration::from_millis(30);
 
@@ -355,10 +357,34 @@ impl PlayerEngine {
         }
         // u128 → u32：分子分母均为编译期常量（250/30），不会截断
         #[allow(clippy::cast_possible_truncation)]
-        let steps = (FADE_OUT.as_millis() / FADE_STEP.as_millis()).max(1) as u32;
+        let steps = (FADE_OUT_SWITCH.as_millis() / FADE_STEP.as_millis()).max(1) as u32;
         for i in 1..=steps {
             thread::sleep(FADE_STEP);
             // u32 → f32：步数为编译期常量量级（≤ 8），无精度损失
+            #[allow(clippy::cast_precision_loss)]
+            let v = from * (1.0 - i as f32 / steps as f32);
+            if let Some(p) = self.player.lock().as_ref() {
+                p.set_volume(v);
+            }
+        }
+    }
+
+    /// 关闭淡出：应用退出前把当前实际音量线性降到 0（`FADE_OUT`），
+    /// 使直接关闭窗口时声音平滑淡出而非硬切。阻塞调用，须在后台线程执行。
+    pub fn fade_out_close(&self) {
+        let from = match self.player.lock().as_ref() {
+            Some(p) => p.volume(),
+            None => return,
+        };
+        if from <= f32::EPSILON {
+            return;
+        }
+        // u128 → u32：分子分母均为编译期常量（600/30），不会截断
+        #[allow(clippy::cast_possible_truncation)]
+        let steps = (FADE_OUT.as_millis() / FADE_STEP.as_millis()).max(1) as u32;
+        for i in 1..=steps {
+            thread::sleep(FADE_STEP);
+            // u32 → f32：步数为编译期常量量级，无精度损失
             #[allow(clippy::cast_precision_loss)]
             let v = from * (1.0 - i as f32 / steps as f32);
             if let Some(p) = self.player.lock().as_ref() {
@@ -475,7 +501,7 @@ fn spawn_play_fade_in(
 /// 降完后才真正 `pause`。`fade_gen` 变化（用户恢复/切歌）即退出且不再 pause。
 fn spawn_pause_fade_out(player: Arc<Mutex<Option<Player>>>, fade_gen: Arc<AtomicU64>, my_gen: u64) {
     thread::spawn(move || {
-        // u128 → u32：分子分母均为编译期常量（250/30），不会截断
+        // u128 → u32：分子分母均为编译期常量（600/30），不会截断
         #[allow(clippy::cast_possible_truncation)]
         let steps = (FADE_OUT.as_millis() / FADE_STEP.as_millis()).max(1) as u32;
         let from = match player.lock().as_ref() {
