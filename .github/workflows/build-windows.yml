@@ -1,0 +1,46 @@
+# 在 windows-latest 上原生构建 Windows 版（.msi 安装包），产物作为 workflow artifact 上传。
+# 触发：推送 v* 标签，或手动 workflow_dispatch。
+# 说明：本机（Linux）交叉编译 Windows 成本高（需 clang/LLVM + Windows SDK），走 CI 原生构建最省事。
+# 如需推送时自动建 GitHub Release 并挂安装包，可再加一步 release（见 README/项目文档）。
+
+name: Build Windows
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Tauri app (MSI bundle)
+        run: pnpm exec tauri build --bundles msi
+
+      - name: Upload MSI installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ampache-player-windows-msi
+          path: src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error

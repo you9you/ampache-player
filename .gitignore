@@ -22,3 +22,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# 工具/代理配置 + 私有文档：dev.md 含服务器地址等隐私，不入 git。
+# .vscode 已由上方 `.vscode/*` 规则覆盖。
+skills-lock.json
+.agents/
+.dsh/
+dev.md
