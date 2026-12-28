@@ -7,6 +7,17 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  Field,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
+import {
+  ToggleGroup,
+  ToggleGroupItem,
+} from "@/components/ui/toggle-group"
 import { useAppState } from "@/lib/state"
 import { useI18n } from "@/lib/i18n"
 import { writeSetting } from "@/lib/settings"
@@ -90,9 +101,6 @@ export default function Setting() {
     : t("setting.ampachePassword")
   const secretValue = isApiKey ? form.ampacheApiKey : form.ampachePassword
 
-  const inputClass =
-    "h-8 rounded-lg border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
       {/* 设置表单 */}
@@ -102,89 +110,87 @@ export default function Setting() {
             <CardTitle>{t("nav.setting")}</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">
-                {t("setting.language")}
-              </span>
-              <select
-                className={inputClass}
-                value={form.language}
-                onChange={(e) => {
-                  set({ language: e.target.value })
-                  setLang(e.target.value === "zh-CN" ? "zh-CN" : "en")
-                }}
-              >
-                <option value="en">English</option>
-                <option value="zh-CN">中文(中国)</option>
-              </select>
-            </label>
+            <FieldGroup>
+              <Field>
+                <FieldLabel>{t("setting.language")}</FieldLabel>
+                <ToggleGroup
+                  value={[form.language]}
+                  variant="outline"
+                  spacing={0}
+                  onValueChange={(v) => {
+                    const next = v[0]
+                    if (!next) return
+                    set({ language: next })
+                    setLang(next === "zh-CN" ? "zh-CN" : "en")
+                  }}
+                >
+                  <ToggleGroupItem value="en">English</ToggleGroupItem>
+                  <ToggleGroupItem value="zh-CN">中文(中国)</ToggleGroupItem>
+                </ToggleGroup>
+              </Field>
 
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">
-                {t("setting.ampacheURL")}
-              </span>
-              <input
-                className={inputClass}
-                value={form.ampacheURL}
-                placeholder="https://example.com/apps/music/ampache"
-                onChange={(e) => set({ ampacheURL: e.target.value })}
-              />
-            </label>
+              <Field>
+                <FieldLabel htmlFor="ampacheURL">{t("setting.ampacheURL")}</FieldLabel>
+                <Input
+                  id="ampacheURL"
+                  value={form.ampacheURL}
+                  placeholder="https://example.com/apps/music/ampache"
+                  onChange={(e) => set({ ampacheURL: e.target.value })}
+                />
+              </Field>
 
-            <div className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">
-                {t("setting.ampacheAuthType")}
-              </span>
-              <div className="flex gap-4">
-                {AUTH_TYPES.map((type) => (
-                  <label key={type} className="flex items-center gap-1.5">
-                    <input
-                      type="radio"
-                      name="authType"
-                      checked={form.ampacheAuthType === type}
-                      onChange={() => set({ ampacheAuthType: type })}
-                    />
-                    {type}
-                  </label>
-                ))}
-              </div>
-            </div>
+              <Field>
+                <FieldLabel>{t("setting.ampacheAuthType")}</FieldLabel>
+                <ToggleGroup
+                  value={[form.ampacheAuthType]}
+                  variant="outline"
+                  spacing={0}
+                  onValueChange={(v) => {
+                    if (v[0]) set({ ampacheAuthType: v[0] as AuthType })
+                  }}
+                >
+                  {AUTH_TYPES.map((type) => (
+                    <ToggleGroupItem key={type} value={type}>
+                      {type}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </Field>
 
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">
-                {t("setting.ampacheUsername")}
-              </span>
-              <input
-                className={inputClass}
-                value={form.ampacheUsername}
-                onChange={(e) => set({ ampacheUsername: e.target.value })}
-              />
-            </label>
+              <Field>
+                <FieldLabel htmlFor="ampacheUsername">{t("setting.ampacheUsername")}</FieldLabel>
+                <Input
+                  id="ampacheUsername"
+                  value={form.ampacheUsername}
+                  onChange={(e) => set({ ampacheUsername: e.target.value })}
+                />
+              </Field>
 
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">{secretLabel}</span>
-              <input
-                className={inputClass}
-                type="password"
-                value={secretValue}
-                onChange={(e) =>
-                  set(
-                    isApiKey
-                      ? { ampacheApiKey: e.target.value }
-                      : { ampachePassword: e.target.value }
-                  )
-                }
-              />
-            </label>
+              <Field>
+                <FieldLabel htmlFor="secret">{secretLabel}</FieldLabel>
+                <Input
+                  id="secret"
+                  type="password"
+                  value={secretValue}
+                  onChange={(e) =>
+                    set(
+                      isApiKey
+                        ? { ampacheApiKey: e.target.value }
+                        : { ampachePassword: e.target.value }
+                    )
+                  }
+                />
+              </Field>
 
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.randomizer}
-                onChange={(e) => set({ randomizer: e.target.checked })}
-              />
-              {t("setting.randomizer")}
-            </label>
+              <Field orientation="horizontal">
+                <Switch
+                  id="randomizer"
+                  checked={form.randomizer}
+                  onCheckedChange={(v) => set({ randomizer: v })}
+                />
+                <FieldLabel htmlFor="randomizer">{t("setting.randomizer")}</FieldLabel>
+              </Field>
+            </FieldGroup>
 
             <div className="flex gap-2">
               <Button disabled={busy} onClick={() => void onSave()}>

@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from "react-router"
-import { Moon, Sun } from "lucide-react"
+import { Moon, Music2, Sun } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useTheme } from "@/components/theme-provider"
 import { useI18n } from "@/lib/i18n"
@@ -19,7 +19,10 @@ export default function Layout() {
       <header className="border-b">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <nav className="flex items-center gap-6 text-sm">
-            <span className="font-bold">{t("app.name")}</span>
+            <span className="flex items-center gap-2 font-bold">
+              <Music2 className="size-4 text-primary" />
+              {t("app.name")}
+            </span>
             <NavLink to="/" end className={navClass}>
               {t("nav.player")}
             </NavLink>

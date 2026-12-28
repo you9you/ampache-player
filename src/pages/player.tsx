@@ -19,6 +19,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import { Slider } from "@/components/ui/slider"
 import { useAppState } from "@/lib/state"
 import { useI18n } from "@/lib/i18n"
@@ -210,16 +215,17 @@ export default function Player() {
                 : t("player.songCount", { size: songs.length })}
             </CardDescription>
             <CardAction>
-              <div className="relative">
-                <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <input
+              <InputGroup className="w-40 sm:w-56">
+                <InputGroupAddon>
+                  <Search />
+                </InputGroupAddon>
+                <InputGroupInput
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t("player.search")}
                   aria-label={t("player.search")}
-                  className="h-8 w-40 rounded-lg border border-input bg-background pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-56"
                 />
-              </div>
+              </InputGroup>
             </CardAction>
           </CardHeader>
           <CardContent>
