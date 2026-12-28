@@ -20,6 +20,7 @@ export const defaultSettings: AppSettings = {
   ampachePassword: "",
   ampacheApiKey: "",
   randomizer: false,
+  volume: 1,
 }
 
 export async function readSetting(): Promise<AppSettings> {

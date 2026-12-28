@@ -53,6 +53,9 @@ interface AppStateValue {
   prev: () => Promise<void>
   /** 播放页随机开关：持久化到设置并重建播放顺序（当前曲保持播放）。 */
   toggleRandomizer: () => Promise<void>
+  /** 循环全部（默认开）：播完最后一首回第一首。 */
+  repeatAll: boolean
+  toggleRepeatAll: () => void
   clearError: () => void
   /** 播放顺序内上一首/下一首是否可用（对齐旧版 canLast/canNext 语义）。 */
   canPrev: boolean
@@ -92,6 +95,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null)
   const [booted, setBooted] = useState(false)
   const [connecting, setConnecting] = useState(false)
+  const [repeatAll, setRepeatAll] = useState(true)
   const [orderState, setOrderState] = useState<OrderState>({
     order: [],
     pos: -1,
@@ -105,9 +109,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const failureRef = useRef<(msg: string) => void>(() => {})
   // seek 序号：只采纳最新一次 seek 的响应，避免被取代的旧 seek 快照覆盖
   const seekSeqRef = useRef(0)
+  const settingsRef = useRef<AppSettings | null>(null)
+  const repeatAllRef = useRef(true)
+  const volumePersistTimer = useRef<number | undefined>(undefined)
   useEffect(() => {
     songsRef.current = songs
   }, [songs])
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
+  useEffect(() => {
+    repeatAllRef.current = repeatAll
+  }, [repeatAll])
   useEffect(() => {
     orderRef.current = orderState
   }, [orderState])
@@ -152,6 +165,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         const s = await readSetting()
         setSettings(s)
+        settingsRef.current = s
+        if (typeof s.volume === "number") {
+          void api.playerSetVolume(Math.min(1, Math.max(0, s.volume)))
+        }
         if (s.language === "en" || s.language === "zh-CN") {
           setLang(s.language)
         }
@@ -204,13 +221,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [loadAndSet]
   )
 
-  /** 顺序内前进/后退（越界静默忽略，与旧版 canNext/canLast 一致）。 */
+  /** 顺序内前进/后退。循环全部开启时越界 wrap；wrap=false 时越界静默忽略
+   *  （播放失败自动跳用它，避免整表不可播时死循环）。 */
   const advance = useCallback(
-    async (delta: 1 | -1) => {
+    async (delta: 1 | -1, wrap = true) => {
       const list = songsRef.current
       const { order, pos } = orderRef.current
-      const nextPos = pos + delta
-      if (nextPos < 0 || nextPos >= order.length) return
+      if (order.length === 0 || pos < 0) return
+      let nextPos = pos + delta
+      if (nextPos < 0 || nextPos >= order.length) {
+        if (!wrap || !repeatAllRef.current) return
+        nextPos = delta === 1 ? 0 : order.length - 1
+      }
       const song = list[order[nextPos]]
       if (!song) return
       await loadAndSet(song, nextPos, order)
@@ -228,7 +250,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         description: msg,
         kind: "error",
       })
-      void advance(1)
+      void advance(1, false)
     },
     [notify, t, advance]
   )
@@ -321,6 +343,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     try {
       setState(await api.playerSetVolume(v))
       setError(null)
+      // 持久化上次音量：拖动时防抖，避免每次 onChange 落盘
+      window.clearTimeout(volumePersistTimer.current)
+      volumePersistTimer.current = window.setTimeout(() => {
+        const s = settingsRef.current
+        if (s) void writeSetting({ ...s, volume: v }).catch(() => {})
+      }, 300)
     } catch (e) {
       setError(errMsg(e))
     }
@@ -395,10 +423,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const clearError = useCallback(() => setError(null), [])
 
-  // 顺序内上一首/下一首可用性
-  const canPrev = orderState.pos > 0
-  const canNext =
-    orderState.pos >= 0 && orderState.pos < orderState.order.length - 1
+  const toggleRepeatAll = useCallback(() => {
+    setRepeatAll((v) => !v)
+  }, [])
+
+  // 顺序内上一首/下一首可用性（循环全部时只要有顺序即可 wrap）
+  const hasOrder = orderState.order.length > 0 && orderState.pos >= 0
+  const canPrev = repeatAll ? hasOrder : orderState.pos > 0
+  const canNext = repeatAll
+    ? hasOrder
+    : orderState.pos >= 0 && orderState.pos < orderState.order.length - 1
 
   const value: AppStateValue = {
     settings,
@@ -419,6 +453,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     next,
     prev,
     toggleRandomizer,
+    repeatAll,
+    toggleRepeatAll,
     clearError,
     canPrev,
     canNext,

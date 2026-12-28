@@ -3,6 +3,7 @@ import { Link } from "react-router"
 import {
   Pause,
   Play,
+  Repeat,
   Search,
   Shuffle,
   SkipBack,
@@ -43,7 +44,16 @@ function formatTime(seconds?: number | null): string {
 export default function Player() {
   const { t } = useI18n()
   const app = useAppState()
-  const { songs, current, state, error, booted, connecting, settings } = app
+  const {
+    songs,
+    current,
+    state,
+    error,
+    booted,
+    connecting,
+    settings,
+    repeatAll,
+  } = app
   const [dragPos, setDragPos] = useState<number | null>(null)
   const [query, setQuery] = useState("")
   const currentRowRef = useRef<HTMLLIElement | null>(null)
@@ -277,6 +287,15 @@ export default function Player() {
                 onClick={() => void app.next()}
               >
                 <SkipForward />
+              </Button>
+              <Button
+                variant={repeatAll ? "secondary" : "ghost"}
+                size="icon"
+                aria-pressed={repeatAll}
+                title={t("player.repeatAll")}
+                onClick={() => app.toggleRepeatAll()}
+              >
+                <Repeat />
               </Button>
             </div>
 

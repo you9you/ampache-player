@@ -76,4 +76,6 @@ export interface AppSettings {
   ampachePassword: string
   ampacheApiKey: string
   randomizer: boolean
+  /** 上次音量 0..1（启动时恢复；缺省 1）。 */
+  volume: number
 }
