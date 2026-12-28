@@ -101,6 +101,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const randomizerRef = useRef(false)
   // 播放失败处理器的引用：loadAndSet 的 catch 经它调用，打破 loadAndSet ↔ advance 的循环依赖
   const failureRef = useRef<(msg: string) => void>(() => {})
+  // seek 序号：只采纳最新一次 seek 的响应，避免被取代的旧 seek 快照覆盖
+  const seekSeqRef = useRef(0)
   useEffect(() => {
     songsRef.current = songs
   }, [songs])
@@ -282,11 +284,34 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const seek = useCallback(async (seconds: number) => {
+    // 乐观更新：重载期间监控线程不发状态事件，若立即回退到旧 position
+    // 就会「先还原再跳」。先把目标位置写进 state，加载完再由权威快照纠正。
+    const mySeq = ++seekSeqRef.current
+    let prevPosition: number | null = null
+    setState((prev) => {
+      prevPosition = prev?.position ?? null
+      return prev ? { ...prev, position: seconds } : prev
+    })
     try {
-      setState(await api.playerSeek(seconds))
-      setError(null)
+      const snap = await api.playerSeek(seconds)
+      // 只采纳最新一次 seek 的响应：被取代的旧 seek 返回的旧快照不许覆盖
+      if (mySeq === seekSeqRef.current) {
+        setState(snap)
+        setError(null)
+      }
     } catch (e) {
-      setError(errMsg(e))
+      if (mySeq === seekSeqRef.current) {
+        setState((prev) =>
+          prev
+            ? {
+                ...prev,
+                position: prevPosition ?? prev.position,
+                playing: false,
+              }
+            : prev
+        )
+        setError(errMsg(e))
+      }
     }
   }, [])
 

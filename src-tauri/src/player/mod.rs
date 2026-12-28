@@ -183,7 +183,9 @@ impl PlayerEngine {
             if let Some(p) = self.player.lock().as_ref() {
                 p.clear();
             }
-            st.current = None;
+            // 不清空 st.current：重载期间 seek 仍需读到曲目信息（清空会导致
+            // 加载窗口内 seek 返回「未加载曲目」）；新曲目在 step 7 覆盖。
+            // playing 先置 false（旧监控线程已随 generation 退出，不再上报）。
             st.playing = false;
             st.stop = None;
             st.report_tx = None;
