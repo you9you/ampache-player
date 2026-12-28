@@ -16,6 +16,8 @@ import {
   type ReactNode,
 } from "react"
 
+import { useToast } from "@/components/ui/toast"
+
 import * as api from "./tauri"
 import { useI18n } from "./i18n"
 import { readSetting } from "./settings"
@@ -78,7 +80,8 @@ function errMsg(e: unknown): string {
 }
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
-  const { setLang } = useI18n()
+  const { setLang, t } = useI18n()
+  const { notify } = useToast()
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [songs, setSongs] = useState<Song[]>([])
   const [session, setSession] = useState<SessionInfo | null>(null)
@@ -96,6 +99,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const songsRef = useRef<Song[]>([])
   const orderRef = useRef<OrderState>({ order: [], pos: -1 })
   const randomizerRef = useRef(false)
+  // 播放失败处理器的引用：loadAndSet 的 catch 经它调用，打破 loadAndSet ↔ advance 的循环依赖
+  const failureRef = useRef<(msg: string) => void>(() => {})
   useEffect(() => {
     songsRef.current = songs
   }, [songs])
@@ -168,7 +173,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         await api.playerLoad(song.url, song.id, song.time ?? null)
         setError(null)
       } catch (e) {
-        setError(errMsg(e))
+        // 播放失败（如不可解码格式）：右上角警告 + 自动跳下一首（见 handlePlaybackFailure）
+        failureRef.current(errMsg(e))
       }
     },
     []
@@ -208,6 +214,24 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [loadAndSet]
   )
 
+  /** 播放失败统一处理：右上角弹警告 + 自动播下一首。
+   *  loadAndSet 的 catch 经 failureRef 调用，避免与 advance 的循环依赖；
+   *  级联由播放列表边界自然收敛（advance 越界即返回）。 */
+  const handlePlaybackFailure = useCallback(
+    (msg: string) => {
+      notify({
+        title: t("player.playbackFailed"),
+        description: msg,
+        kind: "error",
+      })
+      void advance(1)
+    },
+    [notify, t, advance]
+  )
+  useEffect(() => {
+    failureRef.current = handlePlaybackFailure
+  }, [handlePlaybackFailure])
+
   // 事件订阅：state ~4Hz / ended → 自动下一首 / error
   useEffect(() => {
     let disposed = false
@@ -238,7 +262,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     )
     track(
       api.onPlayerError((msg) => {
-        if (!disposed) setError(msg)
+        if (!disposed) failureRef.current(msg)
       })
     )
     return () => {
