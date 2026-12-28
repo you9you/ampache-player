@@ -452,7 +452,10 @@ export default function Player() {
                             <span className="block truncate text-xs text-muted-foreground/70">
                               {[
                                 song.format,
-                                song.bitrate ? `${song.bitrate} kbps` : null,
+                                // Ampache 的 bitrate 单位是 bps，换算为 kbps 显示
+                                song.bitrate
+                                  ? `${Math.round(song.bitrate / 1000)} kbps`
+                                  : null,
                                 song.year ? String(song.year) : null,
                               ]
                                 .filter(Boolean)

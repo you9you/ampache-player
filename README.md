@@ -4,6 +4,8 @@
 
 基于 [Tauri 2](https://v2.tauri.app/) 的跨平台桌面音乐播放器：连接你自己的 Ampache 服务器（如 Nextcloud Music），原生解码、边下边播整个曲库。服务器地址与凭据在应用设置中本地配置，不硬编码、不上传。
 
+![播放器主界面](docs/screenshots/player.png)
+
 ## 功能
 
 - ▶️ 播放 / 暂停 / 上一首 / 下一首，进度条拖动定位
