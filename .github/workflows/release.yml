@@ -19,12 +19,17 @@ concurrency:
 permissions:
   contents: read
 
+# 仍声明 Node 20 运行时的 action（pnpm/action-setup 等暂无 Node 24 版）强制
+# 以 Node 24 执行，避免 GitHub 的 Node 20 弃用警告。
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
 jobs:
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -32,7 +37,7 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 12
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
@@ -41,7 +46,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build MSI
         run: pnpm exec tauri build --bundles msi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: windows-msi
           path: src-tauri/target/release/bundle/msi/*.msi
@@ -52,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -60,7 +65,7 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 12
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
@@ -75,7 +80,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build AppImage + deb
         run: pnpm exec tauri build --bundles appimage,deb
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: linux-bundles
           path: |
@@ -92,7 +97,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           pattern: '*'
           merge-multiple: true
