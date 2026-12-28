@@ -18,6 +18,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@/components/ui/toggle-group"
+import { Skeleton } from "@/components/ui/skeleton"
 import { useAppState } from "@/lib/state"
 import { useI18n } from "@/lib/i18n"
 import { writeSetting } from "@/lib/settings"
@@ -42,8 +43,30 @@ export default function Setting() {
 
   if (!form) {
     return (
-      <div className="py-16 text-center text-muted-foreground">
-        {t("player.loading")}
+      <div className="flex flex-col gap-6 lg:flex-row" aria-busy>
+        <Card className="shrink-0 lg:w-96">
+          <CardHeader>
+            <Skeleton className="h-6 w-24" />
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="flex flex-col gap-1.5">
+                <Skeleton className="h-4 w-1/3" />
+                <Skeleton className="h-8 w-full" />
+              </div>
+            ))}
+            <Skeleton className="h-8 w-32" />
+          </CardContent>
+        </Card>
+        <Card className="min-w-0 flex-1">
+          <CardHeader>
+            <Skeleton className="h-6 w-32" />
+            <Skeleton className="h-4 w-40" />
+          </CardHeader>
+          <CardContent>
+            <Skeleton className="h-8 w-40" />
+          </CardContent>
+        </Card>
       </div>
     )
   }

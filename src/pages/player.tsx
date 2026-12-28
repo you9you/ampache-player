@@ -25,6 +25,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group"
 import { Slider } from "@/components/ui/slider"
+import { Skeleton } from "@/components/ui/skeleton"
 import { useAppState } from "@/lib/state"
 import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
@@ -61,8 +62,43 @@ export default function Player() {
 
   if (!booted) {
     return (
-      <div className="py-16 text-center text-muted-foreground">
-        {t("player.loading")}
+      <div className="flex flex-col gap-6 lg:flex-row" aria-busy>
+        <div className="shrink-0 lg:w-96">
+          <Card>
+            <CardContent className="flex flex-col gap-4">
+              <Skeleton className="aspect-square w-full rounded-xl" />
+              <Skeleton className="mx-auto h-5 w-3/5" />
+              <Skeleton className="mx-auto h-4 w-2/5" />
+              <Skeleton className="h-2 w-full" />
+              <div className="flex items-center justify-center gap-2">
+                <Skeleton className="size-10 rounded-full" />
+                <Skeleton className="size-12 rounded-full" />
+                <Skeleton className="size-10 rounded-full" />
+              </div>
+              <Skeleton className="h-2 w-full" />
+            </CardContent>
+          </Card>
+        </div>
+        <div className="min-w-0 flex-1">
+          <Card>
+            <CardHeader>
+              <Skeleton className="h-6 w-32" />
+              <Skeleton className="h-4 w-24" />
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="flex items-center gap-3">
+                  <Skeleton className="size-10 shrink-0 rounded-md" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <Skeleton className="h-4 w-2/3" />
+                    <Skeleton className="h-3 w-1/3" />
+                  </div>
+                  <Skeleton className="h-3 w-10 shrink-0" />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
       </div>
     )
   }
@@ -85,11 +121,19 @@ export default function Player() {
       <div className="shrink-0 lg:w-96">
         <Card>
           <CardContent className="flex flex-col gap-4">
-            <img
-              src={current?.art || defaultCover}
-              alt={current ? current.title : t("app.name")}
-              className="aspect-square w-full rounded-xl object-cover shadow-lg"
-            />
+            <div className="relative">
+              <img
+                src={current?.art || defaultCover}
+                alt=""
+                aria-hidden
+                className="absolute -inset-3 object-cover opacity-40 blur-xl"
+              />
+              <img
+                src={current?.art || defaultCover}
+                alt={current ? current.title : t("app.name")}
+                className="relative aspect-square w-full rounded-xl object-cover shadow-lg"
+              />
+            </div>
             <div className="text-center">
               <div className="truncate text-lg font-semibold">
                 {current
@@ -289,6 +333,17 @@ export default function Player() {
                           <span className="block truncate text-xs text-muted-foreground">
                             {song.artist?.name} · {song.album?.name}
                           </span>
+                          {(song.format || song.bitrate || song.year) && (
+                            <span className="block truncate text-xs text-muted-foreground/70">
+                              {[
+                                song.format,
+                                song.bitrate ? `${song.bitrate} kbps` : null,
+                                song.year ? String(song.year) : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
+                          )}
                         </span>
                         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                           {formatTime(song.time)}
