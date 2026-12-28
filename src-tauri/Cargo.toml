@@ -36,6 +36,8 @@ thiserror = "2"
 # M2 Ampache client：SHA-256 passphrase + URL query 编码（均已在依赖树，零新增下载）
 sha2 = "0.11"
 url = "2"
+# MPRIS 服务端重试退避（tokio 运行时已由 tauri 拉入，此处仅声明 time 功能）
+tokio = { version = "1", features = ["time"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
@@ -58,3 +60,6 @@ lto = "thin"
 strip = true
 # 将 panic 策略改为 abort，可以省去 unwind 表的体积（通常能省 1~3MB）
 panic = "abort"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+mpris-server = { version = "0.11.0", features = ["tokio"] }

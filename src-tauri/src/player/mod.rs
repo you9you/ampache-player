@@ -10,6 +10,8 @@
 
 pub mod decoder;
 pub mod error;
+#[cfg(target_os = "linux")]
+pub mod mpris;
 pub mod source;
 
 use std::sync::Arc;
@@ -74,6 +76,21 @@ impl Default for EngineState {
     }
 }
 
+/// MPRIS 展示元信息（Linux 桌面环境）：曲目名/艺人/专辑/封面/时长 + 播放模式。
+/// 引擎本身不持有曲目展示信息，由前端在切歌/改模式时经
+/// `player_set_playback_meta` 推送（见 `player::mpris`）。
+#[derive(Debug, Default, Clone)]
+pub struct MprisMeta {
+    pub id: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub art_url: Option<String>,
+    pub length_secs: Option<f64>,
+    pub repeat_all: bool,
+    pub shuffle: bool,
+}
+
 /// 播放引擎：tauri managed state；Clone 廉价（字段全 Arc）。
 #[derive(Clone, Default)]
 pub struct PlayerEngine {
@@ -84,6 +101,8 @@ pub struct PlayerEngine {
     /// 播控渐变代数：play/pause/load 各自增，用于中止过时的渐变线程
     /// （如暂停淡出中途用户恢复播放，旧淡出线程不得再执行 pause）。
     fade_gen: Arc<AtomicU64>,
+    /// MPRIS 展示元信息（前端推送；仅 Linux 的 MPRIS 服务端读取）。
+    pub(crate) mpris_meta: Arc<Mutex<MprisMeta>>,
 }
 
 /// 返回前端的状态快照。
@@ -640,6 +659,34 @@ pub fn player_mute(engine: State<'_, PlayerEngine>, on: bool) -> StateSnapshot {
 #[tauri::command]
 pub fn player_state(engine: State<'_, PlayerEngine>) -> StateSnapshot {
     engine.snapshot()
+}
+
+/// `player_set_playback_meta` 的参数（前端 MPRIS 元信息推送）。
+#[derive(serde::Deserialize)]
+pub struct PlaybackMetaArgs {
+    pub id: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub art: Option<String>,
+    pub length_secs: Option<f64>,
+    pub repeat_all: bool,
+    pub shuffle: bool,
+}
+
+/// 前端推送 MPRIS 展示元信息（切歌 / 循环 / 随机模式变化时调用）。
+#[tauri::command]
+pub fn player_set_playback_meta(engine: State<'_, PlayerEngine>, meta: PlaybackMetaArgs) {
+    *engine.mpris_meta.lock() = MprisMeta {
+        id: meta.id,
+        title: meta.title,
+        artist: meta.artist,
+        album: meta.album,
+        art_url: meta.art,
+        length_secs: meta.length_secs,
+        repeat_all: meta.repeat_all,
+        shuffle: meta.shuffle,
+    };
 }
 
 #[cfg(test)]

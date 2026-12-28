@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::WindowEvent;
+use tauri::{Manager, WindowEvent};
 
 mod ampache;
 mod player;
@@ -39,12 +39,23 @@ fn main() {
             player::player_set_volume,
             player::player_mute,
             player::player_state,
+            player::player_set_playback_meta,
             ampache::ampache_handshake,
             ampache::ampache_ping,
             ampache::ampache_songs,
             ampache::ampache_goodbye,
             ampache::ampache_session,
         ])
+        .setup(|app| {
+            // Linux：向桌面环境声明 MPRIS 播放器（媒体键路由）
+            #[cfg(target_os = "linux")]
+            {
+                let engine = app.state::<player::PlayerEngine>().inner().clone();
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(player::mpris::serve(handle, engine));
+            }
+            Ok(())
+        })
         .on_window_event(move |window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if closing.load(Ordering::SeqCst) {

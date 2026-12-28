@@ -47,6 +47,21 @@ export const playerMute = (on: boolean): Promise<PlayerStateSnapshot> =>
 export const playerState = (): Promise<PlayerStateSnapshot> =>
   invoke<PlayerStateSnapshot>("player_state")
 
+/** MPRIS 展示元信息（Linux 桌面环境）：切歌 / 循环 / 随机模式变化时推送。 */
+export interface PlaybackMetaArgs {
+  id: string | null
+  title: string | null
+  artist: string | null
+  album: string | null
+  art: string | null
+  lengthSecs: number | null
+  repeatAll: boolean
+  shuffle: boolean
+}
+
+export const playerSetPlaybackMeta = (args: PlaybackMetaArgs): Promise<void> =>
+  invoke<void>("player_set_playback_meta", { ...args })
+
 // ---------------------------------------------------------------------------
 // ampache commands（Rust: src/ampache/mod.rs；凭据只在握手时经过，之后不过 JS）
 // ---------------------------------------------------------------------------
@@ -103,3 +118,32 @@ export const onPlayerError = (
   listen<{ message: string }>("player://error", (ev) =>
     cb(ev.payload.message)
   )
+
+// ---------------------------------------------------------------------------
+// MPRIS（Linux 桌面环境媒体键）反向事件：Rust 收到 D-Bus 调用后转发到前端
+// ---------------------------------------------------------------------------
+
+/** 传输动作：play / pause / playpause / next / previous / stop。 */
+export const onMprisAction = (
+  cb: (action: string) => void
+): Promise<UnlistenFn> =>
+  listen<string>("mpris://action", (ev) => cb(ev.payload))
+
+export const onMprisSeek = (
+  cb: (seconds: number) => void
+): Promise<UnlistenFn> => listen<number>("mpris://seek", (ev) => cb(ev.payload))
+
+export const onMprisSetShuffle = (
+  cb: (on: boolean) => void
+): Promise<UnlistenFn> =>
+  listen<boolean>("mpris://set_shuffle", (ev) => cb(ev.payload))
+
+export const onMprisSetLoop = (
+  cb: (status: string) => void
+): Promise<UnlistenFn> =>
+  listen<string>("mpris://set_loop", (ev) => cb(ev.payload))
+
+export const onMprisVolume = (
+  cb: (volume: number) => void
+): Promise<UnlistenFn> =>
+  listen<number>("mpris://volume", (ev) => cb(ev.payload))

@@ -112,9 +112,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const settingsRef = useRef<AppSettings | null>(null)
   const repeatAllRef = useRef(true)
   const volumePersistTimer = useRef<number | undefined>(undefined)
+  const currentRef = useRef<Song | null>(null)
+  const stateRef = useRef<PlayerStateSnapshot | null>(null)
   useEffect(() => {
     songsRef.current = songs
   }, [songs])
+  useEffect(() => {
+    currentRef.current = current
+  }, [current])
+  useEffect(() => {
+    stateRef.current = state
+  }, [state])
   useEffect(() => {
     settingsRef.current = settings
   }, [settings])
@@ -185,6 +193,21 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     })()
   }, [doConnect, setLang])
 
+  /** 把当前曲 + 播放模式推送给 Rust 侧 MPRIS 服务端（桌面环境展示）。 */
+  const pushMprisMeta = useCallback(() => {
+    const song = currentRef.current
+    void api.playerSetPlaybackMeta({
+      id: song?.id ?? null,
+      title: song ? song.title || song.name : null,
+      artist: song?.artist?.name ?? null,
+      album: song?.album?.name ?? null,
+      art: song?.art ?? null,
+      lengthSecs: song?.time ?? null,
+      repeatAll: repeatAllRef.current,
+      shuffle: randomizerRef.current,
+    })
+  }, [])
+
   /** 载入并播放指定歌曲，同步顺序状态。 */
   const loadAndSet = useCallback(
     async (song: Song, pos: number, order: number[]) => {
@@ -192,6 +215,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setOrderState(next)
       orderRef.current = next
       setCurrent(song)
+      currentRef.current = song
+      pushMprisMeta()
       try {
         await api.playerLoad(song.url, song.id, song.time ?? null)
         setError(null)
@@ -200,7 +225,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         failureRef.current(errMsg(e))
       }
     },
-    []
+    [pushMprisMeta]
   )
 
   const playSong = useCallback(
@@ -382,6 +407,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
     setSettings(nextSettings)
     randomizerRef.current = on
+    pushMprisMeta()
     const list = songsRef.current
     if (list.length === 0) return
     const curIdx = current ? list.findIndex((s) => s.id === current.id) : -1
@@ -399,7 +425,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
     setOrderState(nextOrder)
     orderRef.current = nextOrder
-  }, [settings, current])
+  }, [settings, current, pushMprisMeta])
 
   /** 设置页保存后调用：更新 settings + 重连（失败 throw）。 */
   const connect = useCallback(
@@ -426,8 +452,75 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const clearError = useCallback(() => setError(null), [])
 
   const toggleRepeatAll = useCallback(() => {
-    setRepeatAll((v) => !v)
-  }, [])
+    const next = !repeatAllRef.current
+    repeatAllRef.current = next
+    setRepeatAll(next)
+    pushMprisMeta()
+  }, [pushMprisMeta])
+
+  // MPRIS 反向事件：桌面环境媒体键（D-Bus）经 Rust 转发到这里，
+  // 队列逻辑仍由前端 state 执行（与按钮/键盘快捷键同一路径）。
+  useEffect(() => {
+    let disposed = false
+    const cleanups: Array<() => void> = []
+    const track = (p: Promise<() => void>) => {
+      void p.then((un) => {
+        if (disposed) un()
+        else cleanups.push(un)
+      })
+    }
+    track(
+      api.onMprisAction((action) => {
+        if (disposed) return
+        switch (action) {
+          case "play":
+            if (!stateRef.current?.playing) void toggle()
+            break
+          case "pause":
+          case "stop":
+            if (stateRef.current?.playing) void toggle()
+            break
+          case "playpause":
+            void toggle()
+            break
+          case "next":
+            void next()
+            break
+          case "previous":
+            void prev()
+            break
+          default:
+            break
+        }
+      })
+    )
+    track(
+      api.onMprisSeek((seconds) => {
+        if (!disposed) void seek(seconds)
+      })
+    )
+    track(
+      api.onMprisSetShuffle((on) => {
+        if (!disposed && on !== randomizerRef.current) void toggleRandomizer()
+      })
+    )
+    track(
+      api.onMprisSetLoop((status) => {
+        if (!disposed && (status === "Playlist") !== repeatAllRef.current) {
+          toggleRepeatAll()
+        }
+      })
+    )
+    track(
+      api.onMprisVolume((volume) => {
+        if (!disposed) void setVolume(volume)
+      })
+    )
+    return () => {
+      disposed = true
+      cleanups.forEach((fn) => fn())
+    }
+  }, [toggle, next, prev, seek, setVolume, toggleRandomizer, toggleRepeatAll])
 
   // 顺序内上一首/下一首可用性（循环全部时只要有顺序即可 wrap）
   const hasOrder = orderState.order.length > 0 && orderState.pos >= 0
