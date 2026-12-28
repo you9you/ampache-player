@@ -51,7 +51,7 @@ build-release: sysdev
 	cd src-tauri && cargo build --release $(CARGO_FEATURES)
 
 run: build
-	DISPLAY=:0 ./src-tauri/target/debug/app
+	DISPLAY=:0 ./src-tauri/target/debug/ampache-player
 
 check: sysdev  ## 聚合门禁：fmt + clippy(0 警告) + test + build（FluxShell 约定）
 	cd src-tauri && cargo fmt --check && cargo clippy $(CARGO_FEATURES) -- -D warnings && cargo test $(CARGO_FEATURES) && cargo build $(CARGO_FEATURES)

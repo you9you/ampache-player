@@ -1,11 +1,11 @@
 [package]
-name = "app"
+name = "ampache-player"
 version = "0.1.0"
 description = "Tauri 2 desktop music player for Ampache servers"
-authors = ["you"]
+authors = ["you9you"]
 license = "MIT"
 repository = "https://github.com/you9you/ampache-player"
-default-run = "app"
+default-run = "ampache-player"
 edition = "2024"
 rust-version = "1.94"
 
