@@ -217,10 +217,25 @@ impl PlayerEngine {
             let st = self.state.lock();
             if st.muted { 0.0 } else { st.volume }
         };
+        // 预取首块再入队：seek 的丢弃阶段 PCM 队列会空置一段时间，若先
+        // append + play，rodio 音频线程会阻塞在 PcmSource::next() 的 recv()
+        // 上 → 声卡缓冲抽干触发 underrun。先等到第一块真实样本（丢弃完成）
+        // 再 append + play，音频线程起手即有数据，get_pos 也只数真实样本。
+        let first = pcm_rx.recv().ok();
+        // 等首块期间若又有新 load（generation 变），本次已被取代：
+        // 停掉孤儿解码线程并放弃入队，避免竞态双 append
+        if self.generation.load(Ordering::SeqCst) != track_gen {
+            stop.store(true, Ordering::Relaxed);
+            return Ok(self.snapshot());
+        }
+        let mut source = decoder::PcmSource::new(pcm_rx, meta.clone());
+        if let Some(chunk) = first {
+            source.preload(chunk);
+        }
         {
             let player = self.player.lock();
             let p = player.as_ref().expect("ensure_player 已创建");
-            p.append(decoder::PcmSource::new(pcm_rx, meta.clone()));
+            p.append(source);
             p.set_volume(volume);
             p.play();
         }

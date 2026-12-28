@@ -184,6 +184,13 @@ impl PcmSource {
             done: false,
         }
     }
+
+    /// 注入首块样本（`load` 预缓冲用）：seek 丢弃阶段队列会空置，若先
+    /// `append + play` 再等数据，rodio 音频线程会阻塞在 `next()` 的阻塞
+    /// `recv()` 上导致声卡 underrun；先塞首块保证音频线程起手有数据。
+    pub fn preload(&mut self, chunk: Vec<f32>) {
+        self.buf.extend(chunk);
+    }
 }
 
 impl Iterator for PcmSource {
@@ -439,5 +446,26 @@ mod tests {
         assert_eq!(u16::from(src.channels()), 2);
         assert_eq!(src.total_duration(), None);
         assert_eq!(src.current_span_len(), None);
+    }
+
+    #[test]
+    fn pcm_source_preload_yields_first() {
+        let (tx, rx) = pcm_queue();
+        let meta = TrackMeta {
+            sample_rate: 44100,
+            channels: 2,
+            duration: None,
+        };
+        let mut src = PcmSource::new(rx, meta);
+        src.preload(vec![9.0, 9.0, 9.0]);
+        assert_eq!(src.next(), Some(9.0));
+        assert_eq!(src.next(), Some(9.0));
+        assert_eq!(src.next(), Some(9.0));
+        // 预载块取完后仍正常从队列拉取
+        tx.send(vec![1.0, 2.0]).unwrap();
+        assert_eq!(src.next(), Some(1.0));
+        assert_eq!(src.next(), Some(2.0));
+        drop(tx);
+        assert_eq!(src.next(), None);
     }
 }
