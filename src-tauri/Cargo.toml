@@ -27,13 +27,19 @@ serde = { version = "1.0", features = ["derive"] }
 tauri = { version = "2.13", features = [] }
 tauri-plugin-http = "2.10"
 tauri-plugin-fs = "2.8"
-reqwest = { version = "0.13", features = ["blocking", "stream"] }
+reqwest = { version = "0.13", features = ["blocking", "stream", "json"] }
 # M1 播放内核：symphonia 解码（默认 wav/flac/vorbis/ogg/pcm，补 mp3/aac）+ rodio 输出 + crossbeam 有界队列 + parking_lot 锁
 symphonia = { version = "0.6", features = ["mp3", "aac"] }
 rodio = "0.23"
 crossbeam-channel = "0.5"
 parking_lot = "0.12"
 thiserror = "2"
+# M2 Ampache client：SHA-256 passphrase + URL query 编码（均已在依赖树，零新增下载）
+sha2 = "0.11"
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [features]
 # this feature is used for production builds or when `devPath` points to the filesystem and the built-in dev server is disabled.

@@ -85,12 +85,15 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "sha2",
  "symphonia 0.6.1",
  "tauri",
  "tauri-build",
  "tauri-plugin-fs",
  "tauri-plugin-http",
  "thiserror 2.0.26",
+ "tokio",
+ "url",
 ]
 
 [[package]]
