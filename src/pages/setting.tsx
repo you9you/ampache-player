@@ -37,9 +37,11 @@ export default function Setting() {
   )
   const [busy, setBusy] = useState(false)
 
+  // app.settings 仅在启动/保存重连/播放页切随机时变化，编辑中不会被冲掉；
+  // 每次变化都同步，保证切回设置页时表单与持久化状态一致。
   useEffect(() => {
-    if (app.settings && !form) setForm(app.settings)
-  }, [app.settings, form])
+    if (app.settings) setForm(app.settings)
+  }, [app.settings])
 
   if (!form) {
     return (

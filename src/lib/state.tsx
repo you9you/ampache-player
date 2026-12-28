@@ -20,7 +20,7 @@ import { useToast } from "@/components/ui/toast"
 
 import * as api from "./tauri"
 import { useI18n } from "./i18n"
-import { readSetting } from "./settings"
+import { readSetting, writeSetting } from "./settings"
 import type {
   AppSettings,
   PlayerStateSnapshot,
@@ -51,6 +51,8 @@ interface AppStateValue {
   setMuted: (on: boolean) => Promise<void>
   next: () => Promise<void>
   prev: () => Promise<void>
+  /** 播放页随机开关：持久化到设置并重建播放顺序（当前曲保持播放）。 */
+  toggleRandomizer: () => Promise<void>
   clearError: () => void
   /** 播放顺序内上一首/下一首是否可用（对齐旧版 canLast/canNext 语义）。 */
   canPrev: boolean
@@ -336,6 +338,39 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const next = useCallback(() => advance(1), [advance])
   const prev = useCallback(() => advance(-1), [advance])
 
+  /** 切换随机播放：写回设置文件，并围绕当前曲重建播放顺序（不打断播放）。
+   * 随机时当前曲排首、其余洗牌；顺序时按自然序号定位当前曲。 */
+  const toggleRandomizer = useCallback(async () => {
+    if (!settings) return
+    const on = !settings.randomizer
+    const nextSettings = { ...settings, randomizer: on }
+    try {
+      await writeSetting(nextSettings)
+    } catch (e) {
+      setError(errMsg(e))
+      return
+    }
+    setSettings(nextSettings)
+    randomizerRef.current = on
+    const list = songsRef.current
+    if (list.length === 0) return
+    const curIdx = current ? list.findIndex((s) => s.id === current.id) : -1
+    const order =
+      curIdx < 0
+        ? on
+          ? shuffleIndices(list.length)
+          : identityOrder(list.length)
+        : on
+          ? [curIdx, ...shuffleIndices(list.length).filter((i) => i !== curIdx)]
+          : identityOrder(list.length)
+    const nextOrder = {
+      order,
+      pos: curIdx < 0 ? -1 : order.indexOf(curIdx),
+    }
+    setOrderState(nextOrder)
+    orderRef.current = nextOrder
+  }, [settings, current])
+
   /** 设置页保存后调用：更新 settings + 重连（失败 throw）。 */
   const connect = useCallback(
     async (s: AppSettings) => {
@@ -383,6 +418,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setMuted,
     next,
     prev,
+    toggleRandomizer,
     clearError,
     canPrev,
     canNext,

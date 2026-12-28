@@ -28,7 +28,7 @@ export default function About() {
           </div>
           <div className="text-muted-foreground">
             <div>
-              Ampache JSON API：
+              {t("about.apiDocs")}：
               <a
                 className="underline"
                 href="https://ampache.org/api/api-json-methods"

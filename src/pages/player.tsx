@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { Link } from "react-router"
 import {
   Pause,
   Play,
@@ -8,6 +9,7 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react"
 import defaultCover from "@/assets/cover.webp"
 import { Button } from "@/components/ui/button"
@@ -44,6 +46,70 @@ export default function Player() {
   const { songs, current, state, error, booted, connecting, settings } = app
   const [dragPos, setDragPos] = useState<number | null>(null)
   const [query, setQuery] = useState("")
+  const currentRowRef = useRef<HTMLLIElement | null>(null)
+
+  // 当前曲变化时把行滚进可视区（block: nearest 已可见时不滚动）
+  useEffect(() => {
+    currentRowRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" })
+  }, [current?.id])
+
+  // 键盘快捷键（输入框/可编辑区聚焦时不拦截，交给原生编辑）：
+  // 空格 播放/暂停 · ←/→ ±10 秒 · ↑/↓ 音量 · n/p 下一首/上一首
+  const stateRef = useRef(state)
+  useEffect(() => {
+    stateRef.current = state
+  }, [state])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement as HTMLElement | null
+      const tag = el?.tagName
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        el?.isContentEditable
+      ) {
+        return
+      }
+      const s = stateRef.current
+      switch (e.key) {
+        case " ":
+          e.preventDefault()
+          void app.toggle()
+          break
+        case "ArrowRight":
+          e.preventDefault()
+          void app.seek(Math.max(0, (s?.position ?? 0) + 10))
+          break
+        case "ArrowLeft":
+          e.preventDefault()
+          void app.seek(Math.max(0, (s?.position ?? 0) - 10))
+          break
+        case "ArrowUp":
+          e.preventDefault()
+          void app.setVolume(Math.min(1, (s?.volume ?? 1) + 0.05))
+          break
+        case "ArrowDown":
+          e.preventDefault()
+          void app.setVolume(Math.max(0, (s?.volume ?? 1) - 0.05))
+          break
+        case "n":
+        case "N":
+          void app.next()
+          break
+        case "p":
+        case "P":
+          void app.prev()
+          break
+        default:
+          break
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+    // app 各回调均为 useCallback 稳定引用；state 经 stateRef 读取
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.toggle, app.seek, app.setVolume, app.next, app.prev])
 
   // 搜索过滤：标题/文件名/艺术家/专辑不区分大小写子串匹配；
   // 保留原索引使轨道号在过滤时不跳动（hooks 须先于下方 booted 早返回）
@@ -115,13 +181,25 @@ export default function Player() {
     }
   }
 
+  // 上一首：播放超过 3 秒时先重播当前曲（桌面播放器通用行为）
+  const onPrev = () => {
+    if ((state?.position ?? 0) > 3) {
+      void app.seek(0)
+    } else {
+      void app.prev()
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
       {/* 正在播放 */}
-      <div className="shrink-0 lg:w-96">
+      <div className="shrink-0 lg:w-80">
         <Card>
           <CardContent className="flex flex-col gap-4">
-            <div className="relative">
+            <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              {t("player.nowPlaying")}
+            </div>
+            <div className="relative mx-auto w-full max-w-sm sm:max-w-md lg:max-w-none">
               <img
                 src={current?.art || defaultCover}
                 alt=""
@@ -161,6 +239,7 @@ export default function Player() {
                 onChange={(e) => setDragPos(Number(e.target.value))}
                 onPointerUp={commitDrag}
                 onKeyUp={commitDrag}
+                aria-label={t("player.seek")}
               />
               <span className="w-10 tabular-nums">{formatTime(duration)}</span>
             </div>
@@ -168,10 +247,19 @@ export default function Player() {
             {/* 播控 */}
             <div className="flex items-center justify-center gap-2">
               <Button
+                variant={settings?.randomizer ? "secondary" : "ghost"}
+                size="icon"
+                aria-pressed={settings?.randomizer ?? false}
+                title={t("player.shuffle")}
+                onClick={() => void app.toggleRandomizer()}
+              >
+                <Shuffle />
+              </Button>
+              <Button
                 variant="ghost"
                 size="icon"
-                disabled={!app.canPrev}
-                onClick={() => void app.prev()}
+                disabled={!current}
+                onClick={onPrev}
               >
                 <SkipBack />
               </Button>
@@ -214,13 +302,6 @@ export default function Player() {
                 {Math.round((state?.volume ?? 1) * 100)}
               </span>
             </div>
-
-            {settings?.randomizer && (
-              <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
-                <Shuffle className="size-3" />
-                {t("player.shuffle")}
-              </div>
-            )}
           </CardContent>
         </Card>
 
@@ -234,13 +315,14 @@ export default function Player() {
             <span>
               {t("player.error")}: {error}
             </span>
-            <button
-              type="button"
-              className="underline"
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("common.dismiss")}
               onClick={app.clearError}
             >
-              ×
-            </button>
+              <X />
+            </Button>
           </div>
         )}
       </div>
@@ -275,9 +357,18 @@ export default function Player() {
           <CardContent>
             {songs.length === 0 ? (
               <div className="py-8 text-center text-muted-foreground">
-                {settings?.ampacheURL
-                  ? t("player.noAvailableMusic")
-                  : t("player.noServer")}
+                {settings?.ampacheURL ? (
+                  t("player.noAvailableMusic")
+                ) : (
+                  <>
+                    {t("player.noServer")}
+                    <div className="mt-3">
+                      <Button render={<Link to="/setting" />}>
+                        {t("player.configureServer")}
+                      </Button>
+                    </div>
+                  </>
+                )}
               </div>
             ) : filtered.length === 0 ? (
               <div className="py-8 text-center text-muted-foreground">
@@ -288,13 +379,13 @@ export default function Player() {
                 {filtered.map(({ song, index }) => {
                   const isCurrent = current?.id === song.id
                   return (
-                    <li key={song.id}>
+                    <li key={song.id} ref={isCurrent ? currentRowRef : undefined}>
                       <button
                         type="button"
                         onClick={() => void app.playSong(song)}
                         className={cn(
-                          "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-muted",
-                          isCurrent && "bg-accent"
+                          "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left",
+                          isCurrent ? "bg-accent" : "hover:bg-muted"
                         )}
                       >
                         <span className="w-6 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
@@ -327,7 +418,12 @@ export default function Player() {
                           )}
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate">
+                          <span
+                            className={cn(
+                              "block truncate",
+                              isCurrent && "font-medium"
+                            )}
+                          >
                             {song.title || song.name}
                           </span>
                           <span className="block truncate text-xs text-muted-foreground">
