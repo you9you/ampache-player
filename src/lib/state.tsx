@@ -1,0 +1,353 @@
+/** 应用中枢：设置/会话/歌曲/播放状态 + 全部 action，页面经 useAppState() 消费。
+ *
+ * 数据流（dev.md §5.3）：
+ * - 引导：readSetting → （有凭据）ampache_handshake + ampache_songs；
+ * - 播放状态：player://state 事件 ~4Hz 增量更新（command 返回值用于即时反馈）；
+ * - player://ended → 按播放顺序（含随机）自动下一首；
+ * - 播放顺序：order（索引排列）+ pos（当前位置），随机模式 Fisher–Yates 洗牌。
+ */
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
+
+import * as api from "./tauri"
+import { useI18n } from "./i18n"
+import { readSetting } from "./settings"
+import type {
+  AppSettings,
+  PlayerStateSnapshot,
+  SessionInfo,
+  Song,
+} from "./types"
+
+interface OrderState {
+  order: number[]
+  pos: number
+}
+
+interface AppStateValue {
+  settings: AppSettings | null
+  songs: Song[]
+  session: SessionInfo | null
+  current: Song | null
+  state: PlayerStateSnapshot | null
+  error: string | null
+  booted: boolean
+  connecting: boolean
+  connect: (s: AppSettings) => Promise<void>
+  refreshSongs: () => Promise<void>
+  playSong: (song: Song) => Promise<void>
+  toggle: () => Promise<void>
+  seek: (seconds: number) => Promise<void>
+  setVolume: (v: number) => Promise<void>
+  setMuted: (on: boolean) => Promise<void>
+  next: () => Promise<void>
+  prev: () => Promise<void>
+  clearError: () => void
+  /** 播放顺序内上一首/下一首是否可用（对齐旧版 canLast/canNext 语义）。 */
+  canPrev: boolean
+  canNext: boolean
+}
+
+const AppStateContext = createContext<AppStateValue | null>(null)
+
+/** Fisher–Yates 洗牌（dev.md M4：替代旧版 splice 插入式）。 */
+function shuffleIndices(n: number): number[] {
+  const arr = Array.from({ length: n }, (_, i) => i)
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const tmp = arr[i]
+    arr[i] = arr[j]
+    arr[j] = tmp
+  }
+  return arr
+}
+
+function identityOrder(n: number): number[] {
+  return Array.from({ length: n }, (_, i) => i)
+}
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+export function AppStateProvider({ children }: { children: ReactNode }) {
+  const { setLang } = useI18n()
+  const [settings, setSettings] = useState<AppSettings | null>(null)
+  const [songs, setSongs] = useState<Song[]>([])
+  const [session, setSession] = useState<SessionInfo | null>(null)
+  const [current, setCurrent] = useState<Song | null>(null)
+  const [state, setState] = useState<PlayerStateSnapshot | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [booted, setBooted] = useState(false)
+  const [connecting, setConnecting] = useState(false)
+  const [orderState, setOrderState] = useState<OrderState>({
+    order: [],
+    pos: -1,
+  })
+
+  // 事件回调用的最新值镜像（避免 stale closure；useEffect 同步，避免渲染期副作用）
+  const songsRef = useRef<Song[]>([])
+  const orderRef = useRef<OrderState>({ order: [], pos: -1 })
+  const randomizerRef = useRef(false)
+  useEffect(() => {
+    songsRef.current = songs
+  }, [songs])
+  useEffect(() => {
+    orderRef.current = orderState
+  }, [orderState])
+  useEffect(() => {
+    randomizerRef.current = settings?.randomizer ?? false
+  }, [settings])
+
+  /** handshake + 拉歌 + 重建播放顺序；失败 throw（调用方 catch）。 */
+  const doConnect = useCallback(async (s: AppSettings) => {
+    setConnecting(true)
+    setError(null)
+    try {
+      const secret =
+        s.ampacheAuthType === "User / ApiKey" ? s.ampacheApiKey : s.ampachePassword
+      const info = await api.ampacheHandshake(
+        s.ampacheURL,
+        s.ampacheAuthType,
+        s.ampacheUsername,
+        secret
+      )
+      setSession(info)
+      const list = await api.ampacheSongs()
+      setSongs(list)
+      songsRef.current = list
+      const order = s.randomizer
+        ? shuffleIndices(list.length)
+        : identityOrder(list.length)
+      const next = { order, pos: -1 }
+      setOrderState(next)
+      orderRef.current = next
+    } finally {
+      setConnecting(false)
+    }
+  }, [])
+
+  // 引导：读设置 →（有凭据）连接。StrictMode 双挂载守卫。
+  const bootedRef = useRef(false)
+  useEffect(() => {
+    if (bootedRef.current) return
+    bootedRef.current = true
+    void (async () => {
+      try {
+        const s = await readSetting()
+        setSettings(s)
+        if (s.language === "en" || s.language === "zh-CN") {
+          setLang(s.language)
+        }
+        if (s.ampacheURL && s.ampacheUsername) {
+          await doConnect(s)
+        }
+      } catch (e) {
+        setError(errMsg(e))
+      } finally {
+        setBooted(true)
+      }
+    })()
+  }, [doConnect, setLang])
+
+  /** 载入并播放指定歌曲，同步顺序状态。 */
+  const loadAndSet = useCallback(
+    async (song: Song, pos: number, order: number[]) => {
+      const next = { order, pos }
+      setOrderState(next)
+      orderRef.current = next
+      setCurrent(song)
+      try {
+        await api.playerLoad(song.url, song.id, song.time ?? null)
+        setError(null)
+      } catch (e) {
+        setError(errMsg(e))
+      }
+    },
+    []
+  )
+
+  const playSong = useCallback(
+    async (song: Song) => {
+      const list = songsRef.current
+      const cur = orderRef.current
+      const idx = list.findIndex((s) => s.id === song.id)
+      if (idx < 0) return
+      let { order, pos } = cur
+      pos = order.indexOf(idx)
+      if (pos < 0) {
+        // 歌曲不在当前顺序里：重建（随机模式把这首排第一）
+        order = randomizerRef.current
+          ? [idx, ...shuffleIndices(list.length).filter((i) => i !== idx)]
+          : identityOrder(list.length)
+        pos = 0
+      }
+      await loadAndSet(song, pos, order)
+    },
+    [loadAndSet]
+  )
+
+  /** 顺序内前进/后退（越界静默忽略，与旧版 canNext/canLast 一致）。 */
+  const advance = useCallback(
+    async (delta: 1 | -1) => {
+      const list = songsRef.current
+      const { order, pos } = orderRef.current
+      const nextPos = pos + delta
+      if (nextPos < 0 || nextPos >= order.length) return
+      const song = list[order[nextPos]]
+      if (!song) return
+      await loadAndSet(song, nextPos, order)
+    },
+    [loadAndSet]
+  )
+
+  // 事件订阅：state ~4Hz / ended → 自动下一首 / error
+  useEffect(() => {
+    let disposed = false
+    const cleanups: Array<() => void> = []
+    const track = (p: Promise<() => void>) => {
+      void p.then((un) => {
+        if (disposed) un()
+        else cleanups.push(un)
+      })
+    }
+    track(
+      api.onPlayerState((e) => {
+        if (disposed) return
+        setState((prev) => ({
+          id: e.id,
+          playing: e.playing,
+          position: e.position,
+          duration: e.duration,
+          volume: e.volume,
+          muted: prev?.muted ?? false,
+        }))
+      })
+    )
+    track(
+      api.onPlayerEnded(() => {
+        if (!disposed) void advance(1)
+      })
+    )
+    track(
+      api.onPlayerError((msg) => {
+        if (!disposed) setError(msg)
+      })
+    )
+    return () => {
+      disposed = true
+      cleanups.forEach((fn) => fn())
+    }
+  }, [advance])
+
+  const toggle = useCallback(async () => {
+    try {
+      const playing = await api.playerToggle()
+      setState((prev) => (prev ? { ...prev, playing } : prev))
+      setError(null)
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }, [])
+
+  const seek = useCallback(async (seconds: number) => {
+    try {
+      setState(await api.playerSeek(seconds))
+      setError(null)
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }, [])
+
+  const setVolume = useCallback(async (v: number) => {
+    try {
+      setState(await api.playerSetVolume(v))
+      setError(null)
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }, [])
+
+  const setMuted = useCallback(async (on: boolean) => {
+    try {
+      setState(await api.playerMute(on))
+      setError(null)
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }, [])
+
+  const next = useCallback(() => advance(1), [advance])
+  const prev = useCallback(() => advance(-1), [advance])
+
+  /** 设置页保存后调用：更新 settings + 重连（失败 throw）。 */
+  const connect = useCallback(
+    async (s: AppSettings) => {
+      setSettings(s)
+      await doConnect(s)
+    },
+    [doConnect]
+  )
+
+  /** 重新拉取歌曲列表并重建顺序。 */
+  const refreshSongs = useCallback(async () => {
+    const list = await api.ampacheSongs()
+    setSongs(list)
+    songsRef.current = list
+    const order = randomizerRef.current
+      ? shuffleIndices(list.length)
+      : identityOrder(list.length)
+    const nextOrder = { order, pos: -1 }
+    setOrderState(nextOrder)
+    orderRef.current = nextOrder
+  }, [])
+
+  const clearError = useCallback(() => setError(null), [])
+
+  // 顺序内上一首/下一首可用性
+  const canPrev = orderState.pos > 0
+  const canNext =
+    orderState.pos >= 0 && orderState.pos < orderState.order.length - 1
+
+  const value: AppStateValue = {
+    settings,
+    songs,
+    session,
+    current,
+    state,
+    error,
+    booted,
+    connecting,
+    connect,
+    refreshSongs,
+    playSong,
+    toggle,
+    seek,
+    setVolume,
+    setMuted,
+    next,
+    prev,
+    clearError,
+    canPrev,
+    canNext,
+  }
+
+  return (
+    <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>
+  )
+}
+
+export function useAppState(): AppStateValue {
+  const ctx = useContext(AppStateContext)
+  if (!ctx) {
+    throw new Error("useAppState must be used within AppStateProvider")
+  }
+  return ctx
+}

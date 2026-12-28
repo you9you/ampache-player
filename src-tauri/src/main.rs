@@ -15,7 +15,6 @@ fn r_println(message: String) {
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_fs::init())
         .manage(player::PlayerEngine::default())
         .manage(ampache::AmpacheClient::default())

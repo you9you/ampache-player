@@ -33,6 +33,9 @@ web:
 	pnpm build
 
 build: sysdev
+	# generate_context! 模式不监视 dist/（实测 touch dist 不触发重编）：
+	# touch 强制 build script 重跑，确保前端改动后重新嵌入最新资产
+	touch src-tauri/build.rs
 	cd src-tauri && cargo build
 
 build-release: sysdev
