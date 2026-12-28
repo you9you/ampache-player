@@ -126,7 +126,7 @@ export default function Player() {
                 src={current?.art || defaultCover}
                 alt=""
                 aria-hidden
-                className="absolute -inset-3 object-cover opacity-40 blur-xl"
+                className="pointer-events-none absolute inset-0 scale-110 object-cover opacity-30 blur-2xl"
               />
               <img
                 src={current?.art || defaultCover}
