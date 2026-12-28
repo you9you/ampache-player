@@ -128,3 +128,19 @@
     @apply font-sans;
     }
 }
+
+/* 播放中指示：三根等高跳动的音量条（仅当前曲目播放时显示） */
+@keyframes eq-bar {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: eq-bar 0.9s ease-in-out infinite;
+}

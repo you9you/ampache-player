@@ -83,10 +83,10 @@ export default function Player() {
             <img
               src={current?.art || defaultCover}
               alt={current ? current.title : t("app.name")}
-              className="aspect-square w-full rounded-lg object-cover"
+              className="aspect-square w-full rounded-xl object-cover shadow-lg"
             />
             <div className="text-center">
-              <div className="truncate font-medium">
+              <div className="truncate text-lg font-semibold">
                 {current
                   ? current.title || current.name
                   : t("player.noAvailableMusic")}
@@ -235,33 +235,62 @@ export default function Player() {
               </div>
             ) : (
               <ul className="max-h-[60vh] divide-y overflow-y-auto">
-                {filtered.map(({ song, index }) => (
-                  <li key={song.id}>
-                    <button
-                      type="button"
-                      onClick={() => void app.playSong(song)}
-                      className={cn(
-                        "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-muted",
-                        current?.id === song.id && "bg-accent"
-                      )}
-                    >
-                      <span className="w-6 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                        {song.track ?? index + 1}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate">
-                          {song.title || song.name}
+                {filtered.map(({ song, index }) => {
+                  const isCurrent = current?.id === song.id
+                  return (
+                    <li key={song.id}>
+                      <button
+                        type="button"
+                        onClick={() => void app.playSong(song)}
+                        className={cn(
+                          "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-muted",
+                          isCurrent && "bg-accent"
+                        )}
+                      >
+                        <span className="w-6 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                          {song.track ?? index + 1}
                         </span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {song.artist?.name} · {song.album?.name}
+                        <span className="relative size-10 shrink-0 overflow-hidden rounded-md">
+                          <img
+                            src={song.art || defaultCover}
+                            alt=""
+                            className="size-full object-cover"
+                          />
+                          {isCurrent && (
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/45">
+                              {playing ? (
+                                <span className="flex h-3.5 items-end gap-[2px]">
+                                  <span className="eq-bar h-full w-[3px] rounded-full bg-white" />
+                                  <span
+                                    className="eq-bar h-full w-[3px] rounded-full bg-white"
+                                    style={{ animationDelay: "0.15s" }}
+                                  />
+                                  <span
+                                    className="eq-bar h-full w-[3px] rounded-full bg-white"
+                                    style={{ animationDelay: "0.3s" }}
+                                  />
+                                </span>
+                              ) : (
+                                <Pause className="size-4 text-white" />
+                              )}
+                            </span>
+                          )}
                         </span>
-                      </span>
-                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                        {formatTime(song.time)}
-                      </span>
-                    </button>
-                  </li>
-                ))}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">
+                            {song.title || song.name}
+                          </span>
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {song.artist?.name} · {song.album?.name}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                          {formatTime(song.time)}
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </CardContent>

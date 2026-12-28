@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from "react-router"
+import { Moon, Sun } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useTheme } from "@/components/theme-provider"
 import { useI18n } from "@/lib/i18n"
@@ -35,7 +36,7 @@ export default function Layout() {
             title="Toggle theme"
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
           >
-            {theme === "dark" ? "☀️" : "🌙"}
+            {theme === "dark" ? <Sun /> : <Moon />}
           </Button>
         </div>
       </header>

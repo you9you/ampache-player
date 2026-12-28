@@ -38,7 +38,7 @@ export default function About() {
                 ampache.org/api
               </a>
             </div>
-            <div className="mt-1">License: GPL-2.0</div>
+            <div className="mt-1">License: MIT</div>
           </div>
         </CardContent>
       </Card>
