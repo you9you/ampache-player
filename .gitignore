@@ -22,6 +22,3 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-
-# 免安装构建脚手架（pkgconf 解包 + .so 链接 + 合成 .pc，make sysdev 可再生）
-.sysdev/

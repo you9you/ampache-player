@@ -2,11 +2,11 @@
 # 免安装 sysdev 脚手架：运行时 .so.0 符号链接 + 合成 .pc 喂给 pkgconf，绕过 -dev 包安装。
 # 参考 FluxShell 的 xkbshim 思路（系统只有运行时库时用符号链接补齐链接用 .so）。
 #
-# 用法：scripts/sysdev-setup.sh [sysdev目录]（默认 <项目根>/.sysdev）
-# 由根 Makefile 的 sysdev 目标调用；.sysdev/ 为可再生产物（已 gitignore）。
+# 用法：scripts/sysdev-setup.sh [sysdev目录]（默认 <项目根>/src-tauri/target/.sysdev）
+# 由根 Makefile 的 sysdev 目标调用（显式传入路径）；置于 target/ 下随 cargo clean 清理、自动 gitignore。
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SYSDEV="${1:-$ROOT/.sysdev}"
+SYSDEV="${1:-$ROOT/src-tauri/target/.sysdev}"
 LIBDIR="$SYSDEV/lib"
 PCDIR="$SYSDEV/pc"
 mkdir -p "$LIBDIR" "$PCDIR"
