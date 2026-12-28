@@ -46,6 +46,10 @@ pub fn start(app: AppHandle, engine: PlayerEngine) {
         .expect("启动 SMTC 线程失败");
 }
 
+// SAFETY: 本函数整体工作于 Win32/COM 的 FFI 边界（COM 初始化 + 消息泵），
+// 不变量见各 unsafe 块内的 SAFETY 注释；crate 顶层 unsafe_code=warn
+// 对此模块不适用，故在此显式放行。
+#[allow(unsafe_code)]
 fn run(app: &AppHandle, engine: &PlayerEngine) {
     // SAFETY: 当前线程独占 STA；CoInitializeEx 返回值忽略
     // （RPC_E_CHANGED_MODE 表示线程已初始化为 STA，等价于成功）。
