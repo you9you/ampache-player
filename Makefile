@@ -12,6 +12,12 @@ export PKG_CONFIG := $(PKGCONF_BIN)
 export PKG_CONFIG_PATH := $(CURDIR)/$(SYSDEV)/pc
 export LD_LIBRARY_PATH := $(PKGCONF_LIBDIR)
 
+# 裸跑 cargo（绕过 tauri CLI）必须手动开 custom-protocol：否则 tauri 编译进 dev 模式，
+# 运行时去连 devUrl（http://localhost:5173），没有 Vite dev server 就报
+# "Could not connect to localhost: Connection refused"。tauri CLI 的 dev/build 命令会
+# 自动管理该 feature（见 src-tauri/Cargo.toml 的 [features]），故只在裸 cargo 目标里显式加。
+CARGO_FEATURES := --features custom-protocol
+
 .PHONY: default web sysdev build build-release run check clean-sysdev
 
 default: build
@@ -36,16 +42,16 @@ build: sysdev
 	# generate_context! 模式不监视 dist/（实测 touch dist 不触发重编）：
 	# touch 强制 build script 重跑，确保前端改动后重新嵌入最新资产
 	touch src-tauri/build.rs
-	cd src-tauri && cargo build
+	cd src-tauri && cargo build $(CARGO_FEATURES)
 
 build-release: sysdev
-	cd src-tauri && cargo build --release
+	cd src-tauri && cargo build --release $(CARGO_FEATURES)
 
 run: build
 	DISPLAY=:0 ./src-tauri/target/debug/app
 
 check: sysdev  ## 聚合门禁：fmt + clippy(0 警告) + test + build（FluxShell 约定）
-	cd src-tauri && cargo fmt --check && cargo clippy -- -D warnings && cargo test && cargo build
+	cd src-tauri && cargo fmt --check && cargo clippy $(CARGO_FEATURES) -- -D warnings && cargo test $(CARGO_FEATURES) && cargo build $(CARGO_FEATURES)
 
 clean-sysdev:
 	rm -rf $(SYSDEV)
