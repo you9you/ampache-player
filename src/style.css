@@ -1,0 +1,10 @@
+/* 修复 message box 层次问题 */
+.is-message-box {
+    position: relative;
+}
+
+/* 修复 message box 文字换行问题 */
+.el-message-box {
+    word-wrap: break-word;
+    word-break: break-all;
+}

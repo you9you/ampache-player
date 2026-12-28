@@ -1,0 +1,48 @@
+# Ampache Player 开发入口（参考 FluxShell：根目录 Makefile 统一构建任务，dev.md 约定命令优先用 make）。
+#
+# 免安装 dev 构建：本机只有 GTK/webkit 运行时库（.so.0），没有 -dev 包和 pkg-config。
+# .sysdev 脚手架（pkgconf 免 root 解包 + .so 符号链接 + 合成 .pc）让 cargo 直接编译，
+# 详见 dev.md §7「免安装 dev 构建」。
+
+SYSDEV := .sysdev
+PKGCONF_BIN := $(CURDIR)/$(SYSDEV)/root2/usr/bin/pkgconf
+PKGCONF_LIBDIR := $(CURDIR)/$(SYSDEV)/root2/usr/lib/x86_64-linux-gnu
+
+export PKG_CONFIG := $(PKGCONF_BIN)
+export PKG_CONFIG_PATH := $(CURDIR)/$(SYSDEV)/pc
+export LD_LIBRARY_PATH := $(PKGCONF_LIBDIR)
+
+.PHONY: default web sysdev build build-release run check clean-sysdev
+
+default: build
+
+# pkgconf 缺失时免 root 获取：Ubuntu 26.04 的 pkg-config 是过渡包（deb 里只有文档），
+# 真二进制在 pkgconf-bin + libpkgconf7（libpkgconf.so.7）。
+$(PKGCONF_BIN):
+	mkdir -p $(SYSDEV)/debs
+	cd $(SYSDEV)/debs && apt-get download pkgconf-bin libpkgconf7
+	dpkg-deb -x pkgconf-bin_*.deb $(SYSDEV)/root2
+	dpkg-deb -x libpkgconf7_*.deb $(SYSDEV)/root2
+	@test -x $(PKGCONF_BIN)
+
+sysdev: $(PKGCONF_BIN)
+	./scripts/sysdev-setup.sh
+
+# 前端构建：dist/ 供 tauri-build 编译期嵌入。首次或前端改动后先跑这个。
+web:
+	pnpm build
+
+build: sysdev
+	cd src-tauri && cargo build
+
+build-release: sysdev
+	cd src-tauri && cargo build --release
+
+run: build
+	DISPLAY=:0 ./src-tauri/target/debug/app
+
+check: sysdev
+	cd src-tauri && cargo check
+
+clean-sysdev:
+	rm -rf $(SYSDEV)

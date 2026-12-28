@@ -1,0 +1,42 @@
+[package]
+name = "app"
+version = "0.1.0"
+description = "A Tauri App"
+authors = ["you"]
+license = ""
+repository = ""
+default-run = "app"
+edition = "2021"
+rust-version = "1.60"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+tauri = { version = "2.13", features = [] }
+tauri-plugin-http = "2.10"
+tauri-plugin-fs = "2.8"
+reqwest = { version = "0.13", features = ["blocking", "stream"] }
+
+[features]
+# this feature is used for production builds or when `devPath` points to the filesystem and the built-in dev server is disabled.
+# If you use cargo directly instead of tauri's cli you can use this feature flag to switch between tauri's `dev` and `build` modes.
+# DO NOT REMOVE!!
+custom-protocol = [ "tauri/custom-protocol" ]
+
+[profile.dev]
+# 只保留行号表：panic/backtrace 够用，target/ 与二进制体积大幅下降。
+# 需要变量级调试时临时改回 debug = 1 或 2。
+debug = "line-tables-only"
+
+[profile.release]
+# 在 Release 配置中开启 LTO，让编译器跨 Crate 进行极致的死代码消除
+lto = "thin"
+# 剥离所有调试符号和 DWARF 信息
+strip = true
+# 将 panic 策略改为 abort，可以省去 unwind 表的体积（通常能省 1~3MB）
+panic = "abort"
