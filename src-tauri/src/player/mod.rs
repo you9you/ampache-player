@@ -12,6 +12,8 @@ pub mod decoder;
 pub mod error;
 #[cfg(target_os = "linux")]
 pub mod mpris;
+#[cfg(target_os = "windows")]
+pub mod smtc;
 pub mod source;
 
 use std::sync::Arc;

@@ -54,6 +54,13 @@ fn main() {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(player::mpris::serve(handle, engine));
             }
+            // Windows：向系统注册 SMTC 播放器（媒体键 / 通知中心控制）
+            #[cfg(target_os = "windows")]
+            {
+                let engine = app.state::<player::PlayerEngine>().inner().clone();
+                let handle = app.handle().clone();
+                player::smtc::start(handle, engine);
+            }
             Ok(())
         })
         .on_window_event(move |window, event| {
