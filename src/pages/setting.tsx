@@ -250,7 +250,7 @@ export default function Setting() {
       <div className="min-w-0 flex-1">
         <Card>
           <CardHeader>
-            <CardTitle>{t("setting.ampacheURL")}</CardTitle>
+            <CardTitle>{t("setting.serverStatus")}</CardTitle>
             <CardDescription>
               {app.session
                 ? t("setting.serverSongSize", { size: app.session.songs })
