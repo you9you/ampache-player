@@ -41,8 +41,8 @@ build-release: sysdev
 run: build
 	DISPLAY=:0 ./src-tauri/target/debug/app
 
-check: sysdev
-	cd src-tauri && cargo check
+check: sysdev  ## 聚合门禁：fmt + clippy(0 警告) + test + build（FluxShell 约定）
+	cd src-tauri && cargo fmt --check && cargo clippy -- -D warnings && cargo test && cargo build
 
 clean-sysdev:
 	rm -rf $(SYSDEV)
