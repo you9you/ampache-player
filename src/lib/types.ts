@@ -76,6 +76,8 @@ export interface AppSettings {
   ampachePassword: string
   ampacheApiKey: string
   randomizer: boolean
+  /** 循环全部（默认开）：播完最后一首回第一首。 */
+  repeatAll: boolean
   /** 上次音量 0..1（启动时恢复；缺省 1）。 */
   volume: number
 }

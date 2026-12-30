@@ -25,10 +25,6 @@ export const playerLoad = (
     duration: duration ?? null,
   })
 
-export const playerPlay = (): Promise<void> => invoke<void>("player_play")
-
-export const playerPause = (): Promise<void> => invoke<void>("player_pause")
-
 /** 返回切换后的 playing 状态。 */
 export const playerToggle = (): Promise<boolean> =>
   invoke<boolean>("player_toggle")
@@ -43,9 +39,6 @@ export const playerSetVolume = (
 
 export const playerMute = (on: boolean): Promise<PlayerStateSnapshot> =>
   invoke<PlayerStateSnapshot>("player_mute", { on })
-
-export const playerState = (): Promise<PlayerStateSnapshot> =>
-  invoke<PlayerStateSnapshot>("player_state")
 
 /** MPRIS 展示元信息（Linux 桌面环境）：切歌 / 循环 / 随机模式变化时推送。 */
 export interface PlaybackMetaArgs {
@@ -91,12 +84,6 @@ export const ampacheSongs = (): Promise<Song[]> =>
     offset: null,
     limit: null,
   })
-
-export const ampacheGoodbye = (): Promise<void> =>
-  invoke<void>("ampache_goodbye")
-
-export const ampacheSession = (): Promise<SessionInfo | null> =>
-  invoke<SessionInfo | null>("ampache_session")
 
 // ---------------------------------------------------------------------------
 // events（Rust 监控线程推送）

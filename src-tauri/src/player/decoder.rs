@@ -18,7 +18,7 @@ use rodio::{ChannelCount, SampleRate, Source};
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, Track, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 
@@ -64,6 +64,10 @@ pub fn prepare(source: Box<dyn MediaSource>, extension: Option<&str>) -> Result<
         .default_track(TrackType::Audio)
         .ok_or_else(|| PlayerError::Format("媒体中没有音频轨".into()))?;
 
+    // 容器时长探测：media_info 优先、单轨 track 兜底；拿不到时仍由
+    // engine.load 用前端传入的 fallback_duration 兜底（见 player::load）
+    let duration = media_duration(&*reader, track);
+
     // 借用 track 提取参数并构造解码器（避免 AudioCodecParameters 的 Clone 依赖），
     // match 结束后借用结束，reader 方可 move 进解码线程。
     let (decoder, sample_rate, channels) = match track.codec_params.as_ref() {
@@ -92,11 +96,27 @@ pub fn prepare(source: Box<dyn MediaSource>, extension: Option<&str>) -> Result<
         TrackMeta {
             sample_rate,
             channels,
-            // TODO(M1.5): 从 media_info().duration（units::Duration）换算；
-            // 当前时长由前端参数提供（Ampache songs API 的 time 字段）。
-            duration: None,
+            duration,
         },
     ))
+}
+
+/// 容器时长换算：`time_base` + `units::Duration` → `std::time::Duration`。
+///
+/// 先取 `media_info()`（容器级声明），缺失时回落单轨 `track` 的同名字段；
+/// `time_base` 缺失、换算溢出或时长非正时返回 `None`（由调用方兜底）。
+fn media_duration(reader: &dyn FormatReader, track: &Track) -> Option<Duration> {
+    let (time_base, dur) = reader
+        .media_info()
+        .time_base
+        .zip(reader.media_info().duration)
+        .or_else(|| track.time_base.zip(track.duration))?;
+    let secs = time_base.calc_duration(dur)?.as_secs_f64();
+    if secs.is_finite() && secs > 0.0 {
+        Some(Duration::from_secs_f64(secs))
+    } else {
+        None
+    }
 }
 
 /// 启动解码线程：packet → 解码 → f32 交织 → PCM 队列。
@@ -137,7 +157,9 @@ fn decode_loop(
         }
 
         let Some(packet) = reader.next_packet()? else {
-            // 容器读完；让解码器吐尾部（gapless 修剪等），M1 直接忽略
+            // 容器读完：finalize 只返回校验信息（无残余样本可吐），忽略。
+            // gapless 修剪已由 AudioDecoderOptions::default() 的 gapless=true
+            // 在解码期完成（延迟/填充帧自动裁剪），无需在此处理。
             let _ = decoder.finalize();
             return Ok(());
         };
@@ -236,6 +258,13 @@ impl Source for PcmSource {
 
 #[cfg(test)]
 mod tests {
+    // fixture 的样本数/时长断言均为近似量（容差断言），数值 cast 有损是预期
+    #![allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap
+    )]
     use super::*;
     use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
@@ -257,7 +286,7 @@ mod tests {
         w.extend_from_slice(&channels.to_le_bytes());
         w.extend_from_slice(&sample_rate.to_le_bytes());
         w.extend_from_slice(&(sample_rate * u32::from(channels) * 2).to_le_bytes());
-        w.extend_from_slice(&(u16::from(channels) * 2).to_le_bytes());
+        w.extend_from_slice(&(channels * 2).to_le_bytes());
         w.extend_from_slice(&16u16.to_le_bytes());
         w.extend_from_slice(b"data");
         w.extend_from_slice(&data_len.to_le_bytes());
@@ -302,6 +331,13 @@ mod tests {
         let (reader, decoder, meta) = prepare(source, Some("wav")).unwrap();
         assert_eq!(meta.sample_rate, 44100);
         assert_eq!(meta.channels, 2);
+        // 容器时长探测（§9.2）：WAV data 段长度应换算为约 0.5s
+        assert!(
+            meta.duration
+                .is_some_and(|d| (d.as_secs_f64() - 0.5).abs() < 0.05),
+            "WAV 时长探测异常: {:?}",
+            meta.duration
+        );
 
         let (tx, rx) = pcm_queue();
         let (report_tx, _report_rx) = bounded::<String>(8);
@@ -327,6 +363,63 @@ mod tests {
         assert!(first[0].abs() < 0.05, "首样本 {} 应接近 0", first[0]);
 
         std::fs::remove_file(&path).ok();
+    }
+
+    /// 解码已提交的 fixture（MP3 / AAC-ADTS）：验证显式启用的编解码器
+    /// 能 probe + 解码，且容器时长探测可用。fixture 由 ffmpeg 生成的
+    /// 0.5s / 44100Hz / 单声道 440Hz 正弦（见 testdata/）。
+    fn decode_fixture(bytes: &[u8], tag: &str, extension: &str) {
+        let path = std::env::temp_dir().join(format!(
+            "ampache-player-test-{tag}-{}.{}",
+            std::process::id(),
+            extension
+        ));
+        std::fs::write(&path, bytes).unwrap();
+
+        let source = open_local(path.to_str().unwrap()).unwrap();
+        let (reader, decoder, meta) = prepare(source, Some(extension)).unwrap();
+        assert_eq!(meta.sample_rate, 44100, "{tag} 采样率");
+        assert_eq!(meta.channels, 1, "{tag} 声道数");
+        assert!(
+            meta.duration
+                .is_some_and(|d| (d.as_secs_f64() - 0.5).abs() < 0.1),
+            "{tag} 时长探测异常: {:?}",
+            meta.duration
+        );
+
+        let (tx, rx) = pcm_queue();
+        let (report_tx, _report_rx) = bounded::<String>(8);
+        spawn_decode(
+            reader,
+            decoder,
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            report_tx,
+            0,
+        )
+        .join()
+        .unwrap();
+
+        let (total, _first) = drain_pcm(rx);
+        let expected = 0.5f64 * 44100.0;
+        // 有损编码 priming/padding 容差 ±0.1s（gapless 裁剪后应更接近）
+        let tol = 4410.0;
+        assert!(
+            (total as f64 - expected).abs() <= tol,
+            "{tag} 解码样本数 {total} 偏离期望 {expected}"
+        );
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn decode_local_mp3() {
+        decode_fixture(include_bytes!("testdata/tone.mp3"), "mp3", "mp3");
+    }
+
+    #[test]
+    fn decode_local_aac() {
+        decode_fixture(include_bytes!("testdata/tone.aac"), "aac", "aac");
     }
 
     #[test]

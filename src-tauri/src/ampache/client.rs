@@ -9,7 +9,7 @@
 //! 错误信封 `{"error":{errorCode,errorMessage,...}}` 统一检查（直接取字段，不整体 clone）。
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use reqwest::Client;
@@ -25,19 +25,51 @@ pub struct Session {
     pub url: String,
     pub auth: String,
     pub info: SessionInfo,
+    /// `session_expire` 解析后的过期时刻；无法解析时为 `None`（不做过期拦截）。
+    pub expires_at: Option<SystemTime>,
+}
+
+impl Session {
+    /// 会话是否已过期（无过期信息时视为未过期）。
+    pub fn is_expired(&self) -> bool {
+        self.expires_at.is_some_and(|t| SystemTime::now() >= t)
+    }
 }
 
 /// Ampache 客户端：可复用 `reqwest::Client` + 会话状态（tauri managed；Clone 廉价）。
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct AmpacheClient {
     http: Client,
     session: Arc<Mutex<Option<Session>>>,
 }
 
+impl Default for AmpacheClient {
+    fn default() -> Self {
+        Self {
+            // JSON API 请求一律短时：连接 10s、整体 30s（覆盖响应体读取）。
+            // 构建失败时退回无超时默认 Client，避免 Default 惊慌。
+            http: Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(30))
+                .build()
+                .unwrap_or_default(),
+            session: Arc::new(Mutex::new(None)),
+        }
+    }
+}
+
 impl AmpacheClient {
-    /// 当前会话；未握手时报错。
+    /// 当前会话；未握手报错，会话过期时清除本地会话并报 `SessionExpired`。
     pub fn session(&self) -> Result<Session> {
-        self.session.lock().clone().ok_or(AmpacheError::NoSession)
+        let mut guard = self.session.lock();
+        let Some(session) = guard.clone() else {
+            return Err(AmpacheError::NoSession);
+        };
+        if session.is_expired() {
+            *guard = None;
+            return Err(AmpacheError::SessionExpired);
+        }
+        Ok(session)
     }
 
     /// 会话快照（未握手为 `None`），供 UI 展示。
@@ -51,12 +83,19 @@ impl AmpacheClient {
     }
 
     /// ping：server/version/compatible。未握手时必须显式给 `url`；有会话则顺带携带 auth。
+    ///
+    /// auth 只带给**同一服务器**：显式覆盖了别的 `url` 时绝不把旧会话的
+    /// token 串到新服务器（防 token 泄露）。
     pub async fn ping(&self, url: Option<&str>, version: Option<&str>) -> Result<PingInfo> {
+        let explicit = matches!(url, Some(u) if !u.is_empty());
         let base = match url {
             Some(u) if !u.is_empty() => u.to_string(),
             _ => self.session()?.url,
         };
-        let auth = self.session_info().map(|s| s.auth);
+        let auth = self
+            .session_info()
+            .filter(|s| !explicit || s.url.trim_end_matches('/') == base.trim_end_matches('/'))
+            .map(|s| s.auth);
         let params: Vec<(&str, Option<&str>)> =
             vec![("auth", auth.as_deref()), ("version", version)];
         self.request(&base, "ping", &params).await
@@ -120,10 +159,12 @@ impl AmpacheClient {
     /// goodbye：通知服务器结束会话并清除本地会话。
     ///
     /// 注意：旧前端 `v6.ts` 的 goodbye 误调了 handshake（既有 bug），此处为正确实现。
+    /// 通知请求失败（网络/服务端）也不阻断本地清理——本地会话是权威状态，
+    /// 残留会话只会让后续请求拿着失效 token 继续打。
     pub async fn goodbye(&self) -> Result<()> {
         let session = self.session()?;
         let params: Vec<(&str, Option<&str>)> = vec![("auth", Some(session.auth.as_str()))];
-        let _ = self.raw_request(&session.url, "goodbye", &params).await?;
+        let _ = self.raw_request(&session.url, "goodbye", &params).await;
         self.clear_session();
         Ok(())
     }
@@ -135,6 +176,7 @@ impl AmpacheClient {
             url: url.to_string(),
             auth: info.auth.clone(),
             info: info.clone(),
+            expires_at: info.session_expire.as_deref().and_then(parse_rfc3339),
         };
         *self.session.lock() = Some(session);
         Ok(info)
@@ -207,6 +249,57 @@ impl AmpacheClient {
     }
 }
 
+/// 解析 RFC 3339 时间戳（`YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)`）为 `SystemTime`。
+///
+/// Ampache 的 `session_expire` 用此格式；只支持完整日期时间 + 时区偏移，
+/// 其它形态返回 `None`（调用方按「无过期信息」处理，不拦截）。
+fn parse_rfc3339(s: &str) -> Option<SystemTime> {
+    let bytes = s.as_bytes();
+    if bytes.len() < 20 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
+        return None;
+    }
+    let num = |from: usize, to: usize| -> Option<i64> { s.get(from..to)?.parse().ok() };
+    let (year, month, day) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (hour, min, sec) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+        return None;
+    }
+    // 小数秒：跳过 `.` 后连续数字，秒精度足够（过期判定不需要亚秒）
+    let mut rest = &s[19..];
+    if let Some(frac) = rest.strip_prefix('.') {
+        let digits = frac.bytes().take_while(u8::is_ascii_digit).count();
+        rest = &frac[digits..];
+    }
+    // 时区偏移 → 秒（东正西负，UTC 换算时减去）
+    let offset_secs: i64 = match rest {
+        "Z" => 0,
+        _ if rest.len() == 6
+            && (rest.starts_with('+') || rest.starts_with('-'))
+            && rest.as_bytes()[3] == b':' =>
+        {
+            let sign = if rest.starts_with('-') { -1 } else { 1 };
+            let oh: i64 = rest[1..3].parse().ok()?;
+            let om: i64 = rest[4..6].parse().ok()?;
+            sign * (oh * 3600 + om * 60)
+        }
+        _ => return None,
+    };
+    let days = days_from_civil(year, month, day);
+    let epoch_secs = days * 86_400 + hour * 3600 + min * 60 + sec - offset_secs;
+    UNIX_EPOCH.checked_add(Duration::from_secs(u64::try_from(epoch_secs).unwrap_or(0)))
+}
+
+/// Hinnant days-from-civil：`y-m-d` 距 1970-01-01 的天数（proleptic Gregorian）。
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y_adj = if m <= 2 { y - 1 } else { y };
+    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+    let yoe = y_adj - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// SHA-256 → 小写 hex（ampache passphrase 计算用）。
 fn sha256_hex(input: &str) -> String {
     use std::fmt::Write as _;
@@ -240,7 +333,7 @@ mod tests {
     const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
-    const HANDSHAKE_BODY: &str = r#"{"auth":"MOCKTOKEN123","api":"6.3.0","session_expire":"2026-12-29T00:00:00+00:00","songs":42,"albums":9,"artists":17}"#;
+    const HANDSHAKE_BODY: &str = r#"{"auth":"MOCKTOKEN123","api":"6.3.0","session_expire":"2099-12-31T23:59:59+00:00","songs":42,"albums":9,"artists":17}"#;
     const SONGS_BODY: &str = r#"{"song":[{"id":"2514","title":"龙卷风","name":"龙卷风","artist":{"id":"3045","name":"周杰伦"},"album":{"id":"1790","name":"Jay 同名专辑"},"url":"http://example.invalid/dl?id=2514","time":251,"year":2000,"track":9,"format":"wav","mime":"audio/wav","bitrate":1536000,"art":"http://example.invalid/art?1"}],"total_count":1}"#;
     const ERROR_BODY: &str = r#"{"error":{"errorAction":"handshake","errorCode":"100","errorMessage":"Login name or password is incorrect","errorType":"access"}}"#;
 
@@ -273,8 +366,7 @@ mod tests {
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 let body = routes
                     .iter()
-                    .find(|(k, _)| req.contains(k))
-                    .map(|(_, b)| b.clone())
+                    .find_map(|(k, b)| req.contains(k).then_some(b.clone()))
                     .unwrap_or_else(|| ERROR_BODY.to_string());
                 let head = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -282,8 +374,8 @@ mod tests {
                 );
                 let _ = stream
                     .write_all(head.as_bytes())
-                    .and_then(|_| stream.write_all(body.as_bytes()))
-                    .and_then(|_| stream.flush());
+                    .and_then(|()| stream.write_all(body.as_bytes()))
+                    .and_then(|()| stream.flush());
             }
         });
         port
@@ -360,5 +452,103 @@ mod tests {
         let client = AmpacheClient::default();
         let err = client.songs(None, None, None).await.unwrap_err();
         assert!(matches!(err, AmpacheError::NoSession));
+    }
+
+    #[test]
+    fn parse_rfc3339_known_instants() {
+        // 1970-01-01T00:00:00Z = epoch 0
+        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(UNIX_EPOCH));
+        // 2026-12-29T00:00:00+00:00 = 1798281600（与 HANDSHAKE_BODY 对齐）
+        let t = parse_rfc3339("2026-12-29T00:00:00+00:00").unwrap();
+        assert_eq!(
+            t.duration_since(UNIX_EPOCH).unwrap().as_secs(),
+            1_798_502_400
+        );
+        // +08:00 偏移：本地 08:00 等于 UTC 00:00
+        assert_eq!(parse_rfc3339("2026-12-29T08:00:00+08:00"), Some(t));
+        // 小数秒被忽略（秒精度）
+        assert_eq!(parse_rfc3339("2026-12-29T00:00:00.500Z"), Some(t));
+        // 闰年 2/29 合法
+        assert!(parse_rfc3339("2024-02-29T12:00:00Z").is_some());
+        // 形态错误 / 无时区 → None
+        assert_eq!(parse_rfc3339("2026-12-29 00:00:00"), None);
+        assert_eq!(parse_rfc3339("2026-13-01T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339("not-a-date"), None);
+    }
+
+    #[tokio::test]
+    async fn expired_session_rejected_and_cleared() {
+        // session_expire 已过期的握手响应：songs 应报 SessionExpired 并清会话
+        const EXPIRED_BODY: &str = r#"{"auth":"OLDTOKEN","api":"6.3.0","session_expire":"2000-01-01T00:00:00+00:00","songs":1}"#;
+        let port = spawn_mock(vec![
+            ("action=handshake", EXPIRED_BODY.to_string()),
+            ("action=songs", SONGS_BODY.to_string()),
+        ]);
+        let url = format!("http://127.0.0.1:{port}");
+        let client = AmpacheClient::default();
+        client
+            .handshake_password(&url, "user", "pass", None)
+            .await
+            .unwrap();
+        let err = client.songs(None, None, None).await.unwrap_err();
+        assert!(matches!(err, AmpacheError::SessionExpired));
+        assert!(client.session_info().is_none());
+    }
+
+    #[tokio::test]
+    async fn goodbye_clears_session_even_on_error() {
+        // goodbye 通知返回业务错误信封时，本地会话仍应清除
+        let port = spawn_mock(vec![
+            ("action=handshake", HANDSHAKE_BODY.to_string()),
+            ("action=goodbye", ERROR_BODY.to_string()),
+        ]);
+        let url = format!("http://127.0.0.1:{port}");
+        let client = AmpacheClient::default();
+        client
+            .handshake_password(&url, "user", "pass", None)
+            .await
+            .unwrap();
+        client.goodbye().await.unwrap();
+        assert!(client.session_info().is_none());
+    }
+
+    #[tokio::test]
+    async fn ping_to_other_server_does_not_leak_auth() {
+        // 显式给别的服务器 ping 时，请求行不应携带旧会话 auth
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = AmpacheClient::default();
+        // 先在「本服务器」建立会话
+        let p1 = spawn_mock(vec![("action=handshake", HANDSHAKE_BODY.to_string())]);
+        client
+            .handshake_password(&format!("http://127.0.0.1:{p1}"), "user", "pass", None)
+            .await
+            .unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _peer) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = r#"{"server":"mock","version":"6.3.0","compatible":"350001"}"#;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream
+                .write_all(head.as_bytes())
+                .and_then(|()| stream.write_all(body.as_bytes()))
+                .and_then(|()| stream.flush());
+            req
+        });
+        let info = client
+            .ping(Some(&format!("http://127.0.0.1:{port}")), None)
+            .await
+            .unwrap();
+        assert_eq!(info.server, "mock");
+        let req = handle.join().unwrap();
+        assert!(
+            !req.contains("auth=MOCKTOKEN123"),
+            "跨服务器 ping 不应携带旧 auth: {req}"
+        );
     }
 }

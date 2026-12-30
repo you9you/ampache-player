@@ -21,6 +21,8 @@ import { useToast } from "@/components/ui/toast"
 import * as api from "./tauri"
 import { useI18n } from "./i18n"
 import { readSetting, writeSetting } from "./settings"
+import { defaultSettings } from "./settings-merge"
+import { shuffleIndices } from "./shuffle"
 import type {
   AppSettings,
   PlayerStateSnapshot,
@@ -55,7 +57,7 @@ interface AppStateValue {
   toggleRandomizer: () => Promise<void>
   /** 循环全部（默认开）：播完最后一首回第一首。 */
   repeatAll: boolean
-  toggleRepeatAll: () => void
+  toggleRepeatAll: () => Promise<void>
   clearError: () => void
   /** 播放顺序内上一首/下一首是否可用（对齐旧版 canLast/canNext 语义）。 */
   canPrev: boolean
@@ -63,18 +65,6 @@ interface AppStateValue {
 }
 
 const AppStateContext = createContext<AppStateValue | null>(null)
-
-/** Fisher–Yates 洗牌（dev.md M4：替代旧版 splice 插入式）。 */
-function shuffleIndices(n: number): number[] {
-  const arr = Array.from({ length: n }, (_, i) => i)
-  for (let i = arr.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1))
-    const tmp = arr[i]
-    arr[i] = arr[j]
-    arr[j] = tmp
-  }
-  return arr
-}
 
 function identityOrder(n: number): number[] {
   return Array.from({ length: n }, (_, i) => i)
@@ -95,7 +85,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null)
   const [booted, setBooted] = useState(false)
   const [connecting, setConnecting] = useState(false)
-  const [repeatAll, setRepeatAll] = useState(true)
+  const [repeatAll, setRepeatAll] = useState(defaultSettings.repeatAll)
   const [orderState, setOrderState] = useState<OrderState>({
     order: [],
     pos: -1,
@@ -110,7 +100,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   // seek 序号：只采纳最新一次 seek 的响应，避免被取代的旧 seek 快照覆盖
   const seekSeqRef = useRef(0)
   const settingsRef = useRef<AppSettings | null>(null)
-  const repeatAllRef = useRef(true)
+  const repeatAllRef = useRef(defaultSettings.repeatAll)
   const volumePersistTimer = useRef<number | undefined>(undefined)
   const currentRef = useRef<Song | null>(null)
   const stateRef = useRef<PlayerStateSnapshot | null>(null)
@@ -174,6 +164,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         const s = await readSetting()
         setSettings(s)
         settingsRef.current = s
+        setRepeatAll(s.repeatAll)
+        repeatAllRef.current = s.repeatAll
         if (typeof s.volume === "number") {
           // 收回快照写进 state：监控线程只在播放时发状态事件，
           // 若丢弃返回值，启动后音量条会兜底显示 100% 直到首次播放
@@ -234,8 +226,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const cur = orderRef.current
       const idx = list.findIndex((s) => s.id === song.id)
       if (idx < 0) return
-      let { order, pos } = cur
-      pos = order.indexOf(idx)
+      let { order } = cur
+      let pos = order.indexOf(idx)
       if (pos < 0) {
         // 歌曲不在当前顺序里：重建（随机模式把这首排第一）
         order = randomizerRef.current
@@ -391,7 +383,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const next = useCallback(() => advance(1), [advance])
-  const prev = useCallback(() => advance(-1), [advance])
+  // 上一首：播放超过 3 秒时先重播当前曲（桌面播放器通用行为），否则上一首。
+  const prev = useCallback(async () => {
+    if ((stateRef.current?.position ?? 0) > 3) {
+      await seek(0)
+    } else {
+      await advance(-1)
+    }
+  }, [seek, advance])
 
   /** 切换随机播放：写回设置文件，并围绕当前曲重建播放顺序（不打断播放）。
    * 随机时当前曲排首、其余洗牌；顺序时按自然序号定位当前曲。 */
@@ -436,27 +435,57 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [doConnect]
   )
 
-  /** 重新拉取歌曲列表并重建顺序。 */
+  /** 重新拉取歌曲列表并重建顺序；当前曲仍在新列表中时保留其位置。
+   * ampacheSongs 失败（如会话过期 SessionExpired）时，用当前设置重握手一次再重试一次，
+   * 仍失败才把错误抛给调用方。 */
   const refreshSongs = useCallback(async () => {
-    const list = await api.ampacheSongs()
+    let list: Song[]
+    try {
+      list = await api.ampacheSongs()
+    } catch (e) {
+      const s = settingsRef.current
+      if (!s) throw e
+      const secret =
+        s.ampacheAuthType === "User / ApiKey" ? s.ampacheApiKey : s.ampachePassword
+      const info = await api.ampacheHandshake(
+        s.ampacheURL,
+        s.ampacheAuthType,
+        s.ampacheUsername,
+        secret
+      )
+      setSession(info)
+      list = await api.ampacheSongs()
+    }
     setSongs(list)
     songsRef.current = list
     const order = randomizerRef.current
       ? shuffleIndices(list.length)
       : identityOrder(list.length)
-    const nextOrder = { order, pos: -1 }
+    const cur = currentRef.current
+    const curIdx = cur ? list.findIndex((s) => s.id === cur.id) : -1
+    const nextOrder = { order, pos: curIdx < 0 ? -1 : order.indexOf(curIdx) }
     setOrderState(nextOrder)
     orderRef.current = nextOrder
   }, [])
 
   const clearError = useCallback(() => setError(null), [])
 
-  const toggleRepeatAll = useCallback(() => {
-    const next = !repeatAllRef.current
+  /** 切换循环全部：先持久化回设置，失败则中止（与 toggleRandomizer 一致）。 */
+  const toggleRepeatAll = useCallback(async () => {
+    if (!settings) return
+    const next = !settings.repeatAll
+    const nextSettings = { ...settings, repeatAll: next }
+    try {
+      await writeSetting(nextSettings)
+    } catch (e) {
+      setError(errMsg(e))
+      return
+    }
+    setSettings(nextSettings)
     repeatAllRef.current = next
     setRepeatAll(next)
     pushMprisMeta()
-  }, [pushMprisMeta])
+  }, [settings, pushMprisMeta])
 
   // MPRIS 反向事件：桌面环境媒体键（D-Bus）经 Rust 转发到这里，
   // 队列逻辑仍由前端 state 执行（与按钮/键盘快捷键同一路径）。
@@ -507,7 +536,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     track(
       api.onMprisSetLoop((status) => {
         if (!disposed && (status === "Playlist") !== repeatAllRef.current) {
-          toggleRepeatAll()
+          void toggleRepeatAll()
         }
       })
     )

@@ -3,8 +3,9 @@
 //! 线程模型（m07 + dev.md §4.1）：下载线程（I/O）/ 解码线程（CPU）/ rodio 拉取线程 /
 //! 监控线程（事件），数据全部经有界通道流动；engine 状态用 `Arc<parking_lot::Mutex>`。
 //!
-//! 锁序约定（防死锁）：同时持有多把锁时一律 **state → player**；
-//! play/pause/volume 等方法绝不嵌套持锁（先做完再换锁）。
+//! 锁序约定（防死锁）：全局一律 **state → player → device**；
+//! 只有 `snapshot`/`load` 嵌套 state→player、`ensure_player` 嵌套 player→device，
+//! 其余方法单锁换锁，绝不出现 player→state 或 device→player 的反序嵌套。
 //!
 //! 事件（dev.md §4.2）：`player://state`（~4Hz）/ `player://ended` / `player://error`。
 
@@ -145,21 +146,21 @@ impl PlayerEngine {
     }
 
     /// 惰性创建音频设备 + Player（首次 load 时）。
+    ///
+    /// 锁序固定 `player → device`（`mixer()` 返回借用，必须持 device 锁
+    /// 完成 `connect_new`；全 crate 唯一嵌套组合，其余路径只单锁）。
     fn ensure_player(&self) -> Result<()> {
-        {
-            let mut device = self.device.lock();
-            if device.is_none() {
-                *device = Some(
-                    DeviceSinkBuilder::open_default_sink().map_err(PlayerError::NoAudioDevice)?,
-                );
-            }
-        }
         let mut player = self.player.lock();
-        if player.is_none() {
-            let device = self.device.lock();
-            let mixer = device.as_ref().expect("device 已在上方创建").mixer();
-            *player = Some(Player::connect_new(mixer));
+        if player.is_some() {
+            return Ok(());
         }
+        let mut device = self.device.lock();
+        if device.is_none() {
+            *device =
+                Some(DeviceSinkBuilder::open_default_sink().map_err(PlayerError::NoAudioDevice)?);
+        }
+        let mixer = device.as_ref().expect("device 已在上方创建").mixer();
+        *player = Some(Player::connect_new(mixer));
         Ok(())
     }
 
@@ -231,13 +232,7 @@ impl PlayerEngine {
 
         // 5. PCM 队列 + 解码线程
         let (pcm_tx, pcm_rx) = decoder::pcm_queue();
-        let skip_samples = skip.map(|d| {
-            let n = d.as_secs_f64() * f64::from(meta.sample_rate) * f64::from(meta.channels);
-            // Duration 非负、样本数取整：截断与无负号均为预期行为
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let n = n.max(0.0) as usize;
-            n
-        });
+        let skip_samples = skip.map(|d| seek_skip_samples(d, meta.sample_rate, meta.channels));
         decoder::spawn_decode(
             reader,
             audio_decoder,
@@ -382,12 +377,14 @@ impl PlayerEngine {
     }
 
     pub fn mute(&self, on: bool) {
-        {
+        // 单次持 state 锁算出目标音量，再换 player 锁——绝不 player → state
+        // 嵌套（与 snapshot 的 state → player 锁序冲突会死锁）
+        let v = {
             let mut st = self.state.lock();
             st.muted = on;
-        }
+            if on { 0.0 } else { st.volume }
+        };
         if let Some(p) = self.player.lock().as_ref() {
-            let v = if on { 0.0 } else { self.state.lock().volume };
             p.set_volume(v);
         }
     }
@@ -411,9 +408,7 @@ impl PlayerEngine {
         let steps = (FADE_OUT_SWITCH.as_millis() / FADE_STEP.as_millis()).max(1) as u32;
         for i in 1..=steps {
             thread::sleep(FADE_STEP);
-            // u32 → f32：步数为编译期常量量级（≤ 8），无精度损失
-            #[allow(clippy::cast_precision_loss)]
-            let v = from * (1.0 - i as f32 / steps as f32);
+            let v = lerp_volume(from, 0.0, i, steps);
             if let Some(p) = self.player.lock().as_ref() {
                 p.set_volume(v);
             }
@@ -437,9 +432,7 @@ impl PlayerEngine {
         let steps = (FADE_OUT.as_millis() / FADE_STEP.as_millis()).max(1) as u32;
         for i in 1..=steps {
             thread::sleep(FADE_STEP);
-            // u32 → f32：步数为编译期常量量级，无精度损失
-            #[allow(clippy::cast_precision_loss)]
-            let v = from * (1.0 - i as f32 / steps as f32);
+            let v = lerp_volume(from, 0.0, i, steps);
             if let Some(p) = self.player.lock().as_ref() {
                 p.set_volume(v);
             }
@@ -539,9 +532,7 @@ fn spawn_play_fade_in(
                 let st = state.lock();
                 if st.muted { 0.0 } else { st.volume }
             };
-            // u32 → f32：步数为编译期常量量级（≤ 20），无精度损失
-            #[allow(clippy::cast_precision_loss)]
-            let v = from + (target - from) * (i as f32 / steps as f32);
+            let v = lerp_volume(from, target, i, steps);
             if let Some(p) = player.lock().as_ref() {
                 p.set_volume(v);
             }
@@ -565,9 +556,7 @@ fn spawn_pause_fade_out(player: Arc<Mutex<Option<Player>>>, fade_gen: Arc<Atomic
             if fade_gen.load(Ordering::Relaxed) != my_gen {
                 return;
             }
-            // u32 → f32：步数为编译期常量量级（≤ 8），无精度损失
-            #[allow(clippy::cast_precision_loss)]
-            let v = from * (1.0 - i as f32 / steps as f32);
+            let v = lerp_volume(from, 0.0, i, steps);
             if let Some(p) = player.lock().as_ref() {
                 p.set_volume(v);
             }
@@ -580,6 +569,24 @@ fn spawn_pause_fade_out(player: Arc<Mutex<Option<Player>>>, fade_gen: Arc<Atomic
             p.pause();
         }
     });
+}
+
+/// seek 目标秒数 → 交织样本数（解码线程丢弃的样本量）。
+///
+/// Duration 非负、样本数取整：截断与无负号均为预期行为。
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn seek_skip_samples(d: Duration, sample_rate: u32, channels: u16) -> usize {
+    let n = d.as_secs_f64() * f64::from(sample_rate) * f64::from(channels);
+    n.max(0.0) as usize
+}
+
+/// 音量渐变插值：`step`（1..=steps）从 `from` 线性走向 `to`。
+///
+/// 三处渐变（淡入/淡出/切歌淡出）共用；`to` 取 0 即淡出、取目标音量即淡入。
+// steps 为编译期常量量级（≤ 20），u32 → f32 无精度损失
+#[allow(clippy::cast_precision_loss)]
+fn lerp_volume(from: f32, to: f32, step: u32, steps: u32) -> f32 {
+    from + (to - from) * (step as f32 / steps as f32)
 }
 
 /// 从 URL/路径提取扩展名（去 query/fragment），供 symphonia Hint 使用。
@@ -704,5 +711,27 @@ mod tests {
         assert!(!st.muted);
         assert!(!st.playing);
         assert!(st.current.is_none());
+    }
+
+    #[test]
+    fn seek_skip_samples_math() {
+        // 0.25s × 44100 × 2声道 = 22050 个交织样本
+        assert_eq!(
+            seek_skip_samples(Duration::from_secs_f64(0.25), 44100, 2),
+            22_050
+        );
+        // 零秒不丢弃；亚样本截断
+        assert_eq!(seek_skip_samples(Duration::ZERO, 44100, 2), 0);
+        assert_eq!(seek_skip_samples(Duration::from_micros(1), 44100, 2), 0);
+    }
+
+    #[test]
+    fn lerp_volume_endpoints() {
+        // 淡出：首步递减、末步恰为 0
+        assert!((lerp_volume(0.8, 0.0, 1, 4) - 0.6).abs() < f32::EPSILON);
+        assert_eq!(lerp_volume(0.8, 0.0, 4, 4), 0.0);
+        // 淡入：末步恰为目标
+        assert_eq!(lerp_volume(0.2, 1.0, 4, 4), 1.0);
+        assert!((lerp_volume(0.2, 1.0, 2, 4) - 0.6).abs() < f32::EPSILON);
     }
 }

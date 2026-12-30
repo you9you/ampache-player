@@ -191,15 +191,6 @@ export default function Player() {
     }
   }
 
-  // 上一首：播放超过 3 秒时先重播当前曲（桌面播放器通用行为）
-  const onPrev = () => {
-    if ((state?.position ?? 0) > 3) {
-      void app.seek(0)
-    } else {
-      void app.prev()
-    }
-  }
-
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
       {/* 正在播放 */}
@@ -269,7 +260,7 @@ export default function Player() {
                 variant="ghost"
                 size="icon"
                 disabled={!current}
-                onClick={onPrev}
+                onClick={() => void app.prev()}
               >
                 <SkipBack />
               </Button>
@@ -293,7 +284,7 @@ export default function Player() {
                 size="icon"
                 aria-pressed={repeatAll}
                 title={t("player.repeatAll")}
-                onClick={() => app.toggleRepeatAll()}
+                onClick={() => void app.toggleRepeatAll()}
               >
                 <Repeat />
               </Button>

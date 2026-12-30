@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react"
+import { getVersion } from "@tauri-apps/api/app"
 import {
   Card,
   CardContent,
@@ -9,6 +11,21 @@ import { useI18n } from "@/lib/i18n"
 
 export default function About() {
   const { t } = useI18n()
+  const [version, setVersion] = useState<string | null>(null)
+
+  useEffect(() => {
+    let disposed = false
+    void getVersion()
+      .then((v) => {
+        if (!disposed) setVersion(v)
+      })
+      .catch(() => {
+        // 非 Tauri 环境（如浏览器预览）无版本号，静默省略
+      })
+    return () => {
+      disposed = true
+    }
+  }, [])
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -38,6 +55,11 @@ export default function About() {
                 ampache.org/api
               </a>
             </div>
+            {version && (
+              <div className="mt-1">
+                {t("about.version")}: {version}
+              </div>
+            )}
             <div className="mt-1">License: MIT</div>
           </div>
         </CardContent>

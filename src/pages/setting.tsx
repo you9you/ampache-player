@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -21,7 +21,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAppState } from "@/lib/state"
 import { useI18n } from "@/lib/i18n"
-import { writeSetting } from "@/lib/settings"
+import { readSetting, writeSetting } from "@/lib/settings"
 import { ampachePing } from "@/lib/tauri"
 import type { AppSettings, AuthType } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -39,9 +39,13 @@ export default function Setting() {
 
   // app.settings 仅在启动/保存重连/播放页切随机时变化，编辑中不会被冲掉；
   // 每次变化都同步，保证切回设置页时表单与持久化状态一致。
-  useEffect(() => {
-    if (app.settings) setForm(app.settings)
-  }, [app.settings])
+  // 渲染期比对上一份 settings 同步（React 官方「props 变化时调整 state」模式，
+  // 避免 effect 内同步 setState 引发级联渲染）。
+  const [syncedSettings, setSyncedSettings] = useState<AppSettings | null>(null)
+  if (app.settings !== syncedSettings) {
+    setSyncedSettings(app.settings)
+    setForm(app.settings)
+  }
 
   if (!form) {
     return (
@@ -145,8 +149,18 @@ export default function Setting() {
                   onValueChange={(v) => {
                     const next = v[0]
                     if (!next) return
+                    const lang = next === "zh-CN" ? "zh-CN" : "en"
                     set({ language: next })
-                    setLang(next === "zh-CN" ? "zh-CN" : "en")
+                    setLang(lang)
+                    // 语言即时持久化：只改已存 settings 的 language，不整包写未保存的表单
+                    void (async () => {
+                      try {
+                        const stored = await readSetting()
+                        await writeSetting({ ...stored, language: lang })
+                      } catch {
+                        // 语言切换本身已生效，落盘失败不打断表单编辑
+                      }
+                    })()
                   }}
                 >
                   <ToggleGroupItem value="en">English</ToggleGroupItem>

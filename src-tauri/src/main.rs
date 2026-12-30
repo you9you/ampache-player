@@ -13,11 +13,6 @@ use tauri::{Manager, WindowEvent};
 mod ampache;
 mod player;
 
-#[tauri::command]
-fn r_println(message: String) {
-    println!("r_println: {message}");
-}
-
 fn main() {
     let engine = player::PlayerEngine::default();
     // 关窗淡出标志：首次 CloseRequested 置位并拦下，淡出完成后 window.close()
@@ -30,7 +25,6 @@ fn main() {
         .manage(engine)
         .manage(ampache::AmpacheClient::default())
         .invoke_handler(tauri::generate_handler![
-            r_println,
             player::player_load,
             player::player_play,
             player::player_pause,

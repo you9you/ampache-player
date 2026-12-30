@@ -8,30 +8,19 @@ import {
   writeTextFile,
 } from "@tauri-apps/plugin-fs"
 
+import { defaultSettings, mergeSettings } from "./settings-merge"
 import type { AppSettings } from "./types"
 
-const dir = BaseDirectory.AppConfig
+export { defaultSettings } from "./settings-merge"
 
-export const defaultSettings: AppSettings = {
-  language: "en",
-  ampacheURL: "",
-  ampacheAuthType: "User / Password",
-  ampacheUsername: "",
-  ampachePassword: "",
-  ampacheApiKey: "",
-  randomizer: false,
-  volume: 1,
-}
+const dir = BaseDirectory.AppConfig
 
 export async function readSetting(): Promise<AppSettings> {
   const filePath = await join("data", "setting.json")
   try {
     const raw = await readTextFile(filePath, { baseDir: dir })
     // 与默认值合并：旧版 setting.json 可能缺字段
-    return {
-      ...defaultSettings,
-      ...(JSON.parse(raw) as Partial<AppSettings>),
-    }
+    return mergeSettings(JSON.parse(raw))
   } catch {
     return { ...defaultSettings }
   }

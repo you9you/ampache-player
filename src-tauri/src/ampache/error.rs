@@ -24,6 +24,10 @@ pub enum AmpacheError {
     /// 未握手（songs/goodbye 等需要先建立会话）。
     #[error("尚未握手，请先配置服务器并登录")]
     NoSession,
+
+    /// 会话已过期（`session_expire` 已过）：需重新握手，前端据此重连。
+    #[error("会话已过期，请重新连接")]
+    SessionExpired,
 }
 
 /// 客户端 Result 别名。

@@ -3,10 +3,13 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react"
+
+import { interpolate } from "./interpolate"
 
 const en = {
   "app.name": "Ampache Player",
@@ -56,6 +59,7 @@ const en = {
   "about.description":
     "A desktop music player for Ampache servers, powered by Tauri + native Rust decoding (Symphonia + rodio).",
   "about.noM4a": "M4A/MP4 not supported yet",
+  "about.version": "Version",
   "loadedSize": "Loaded: {size} songs",
   "loadedSuccessfully": "Loaded successfully",
 }
@@ -112,6 +116,7 @@ const zhCN: Record<I18nKey, string> = {
   "about.description":
     "基于 Tauri + Rust 原生解码（Symphonia + rodio）的 Ampache 桌面音乐播放器。",
   "about.noM4a": "M4A/MP4 暂不支持",
+  "about.version": "版本",
   "loadedSize": "已加载: {size}首",
   "loadedSuccessfully": "加载成功",
 }
@@ -133,22 +138,25 @@ export function I18nProvider({
   children: ReactNode
   initial?: Lang
 }) {
-  const [lang, setLang] = useState<Lang>(initial)
+  const [lang, setLangState] = useState<Lang>(initial)
+
+  // 语言切换同步 <html lang>（静态初始值保持 "en"）
+  const setLang = useCallback((next: Lang) => {
+    setLangState(next)
+    document.documentElement.lang = next
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.lang = lang
+  }, [lang])
 
   const t = useCallback(
-    (key: I18nKey, params?: Record<string, string | number>) => {
-      let s = dicts[lang][key] ?? dicts.en[key] ?? key
-      if (params) {
-        for (const [k, v] of Object.entries(params)) {
-          s = s.replaceAll(`{${k}}`, String(v))
-        }
-      }
-      return s
-    },
+    (key: I18nKey, params?: Record<string, string | number>) =>
+      interpolate(dicts[lang][key] ?? dicts.en[key] ?? key, params),
     [lang]
   )
 
-  const value = useMemo(() => ({ lang, setLang, t }), [lang, t])
+  const value = useMemo(() => ({ lang, setLang, t }), [lang, setLang, t])
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
 }
