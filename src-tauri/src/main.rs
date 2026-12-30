@@ -12,6 +12,7 @@ use tauri::{Manager, WindowEvent};
 
 mod ampache;
 mod player;
+mod secrets;
 
 fn main() {
     let engine = player::PlayerEngine::default();
@@ -39,6 +40,10 @@ fn main() {
             ampache::ampache_songs,
             ampache::ampache_goodbye,
             ampache::ampache_session,
+            secrets::secret_set,
+            secrets::secret_get,
+            secrets::secret_delete,
+            secrets::secrets_keyring_available,
         ])
         .setup(|app| {
             // Linux：向桌面环境声明 MPRIS 播放器（媒体键路由）

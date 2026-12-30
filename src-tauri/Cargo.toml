@@ -38,6 +38,9 @@ sha2 = "0.11"
 url = "2"
 # MPRIS 服务端重试退避（tokio 运行时已由 tauri 拉入，此处仅声明 time 功能）
 tokio = { version = "1", features = ["time"] }
+# 机密存储：密码/ApiKey 存系统钥匙串（Secret Service / Credential Manager / Keychain）
+keyring = "4"
+keyring-core = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

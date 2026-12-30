@@ -86,6 +86,23 @@ export const ampacheSongs = (): Promise<Song[]> =>
   })
 
 // ---------------------------------------------------------------------------
+// 系统钥匙串机密（密码 / ApiKey）：Rust secrets.rs，key 仅 ampachePassword /
+// ampacheApiKey。secret_set 返回 true=已入串、false=钥匙串不可用（回退明文）。
+// ---------------------------------------------------------------------------
+
+export const secretSet = (key: string, value: string): Promise<boolean> =>
+  invoke<boolean>("secret_set", { key, value })
+
+export const secretGet = (key: string): Promise<string | null> =>
+  invoke<string | null>("secret_get", { key })
+
+export const secretDelete = (key: string): Promise<void> =>
+  invoke<void>("secret_delete", { key })
+
+export const secretsKeyringAvailable = (): Promise<boolean> =>
+  invoke<boolean>("secrets_keyring_available")
+
+// ---------------------------------------------------------------------------
 // events（Rust 监控线程推送）
 // ---------------------------------------------------------------------------
 

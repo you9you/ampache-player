@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAppState } from "@/lib/state"
 import { useI18n } from "@/lib/i18n"
 import { readSetting, writeSetting } from "@/lib/settings"
-import { ampachePing } from "@/lib/tauri"
+import { ampachePing, secretsKeyringAvailable } from "@/lib/tauri"
 import type { AppSettings, AuthType } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -36,6 +36,21 @@ export default function Setting() {
     null
   )
   const [busy, setBusy] = useState(false)
+  // 系统钥匙串不可用时密码/ApiKey 会回退明文落盘：进页探测一次点亮提醒
+  const [keyringDown, setKeyringDown] = useState(false)
+  useEffect(() => {
+    let alive = true
+    void secretsKeyringAvailable()
+      .then((ok) => {
+        if (alive) setKeyringDown(!ok)
+      })
+      .catch(() => {
+        if (alive) setKeyringDown(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   // app.settings 仅在启动/保存重连/播放页切随机时变化，编辑中不会被冲掉；
   // 每次变化都同步，保证切回设置页时表单与持久化状态一致。
@@ -83,7 +98,10 @@ export default function Setting() {
     setBusy(true)
     setStatus(null)
     try {
-      await writeSetting(form)
+      const { plaintextFallback } = await writeSetting(form)
+      if (plaintextFallback) {
+        setKeyringDown(true)
+      }
       if (form.ampacheURL && form.ampacheUsername) {
         await app.connect(form)
       }
@@ -207,6 +225,11 @@ export default function Setting() {
 
               <Field>
                 <FieldLabel htmlFor="secret">{secretLabel}</FieldLabel>
+                {keyringDown && (
+                  <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm break-words text-destructive">
+                    {t("setting.keyringUnavailable")}
+                  </p>
+                )}
                 <Input
                   id="secret"
                   type="password"
